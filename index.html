@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1A2540">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Visia Projetos">
+<title>Visia · Projetos</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topo">
+  <div class="topo-linha">
+    <a href="#/" aria-label="Início"><img class="logo" src="icons/logo.svg" alt="Visia Construção Modular"></a>
+    <div class="titulo">Projetos<small>Santa Catarina · OneDrive</small></div>
+    <a class="ico" id="btn-ler" href="#/ler" aria-label="Ler etiqueta" title="Ler etiqueta"></a>
+    <a class="ico" id="btn-etq" href="#/etiquetas" aria-label="Etiquetas" title="Etiquetas"></a>
+    <a class="ico" id="btn-conta" href="#/config" aria-label="Conta e atualização" title="Conta e atualização"></a>
+  </div>
+  <div class="busca">
+    <input id="q" type="search" placeholder="Módulo, peça, OP ou arquivo" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Buscar">
+    <button class="limpar" id="limpar" aria-label="Limpar busca">×</button>
+  </div>
+</header>
+<main id="app" aria-live="polite"></main>
+
+<script src="js/config.js"></script>
+<script src="js/util.js"></script>
+<script src="js/parser.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/producao.js"></script>
+<script src="vendor/qrcode-generator.js"></script>
+<script src="js/etiquetas.js"></script>
+<script src="vendor/html5-qrcode.min.js"></script>
+<script src="js/leitor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

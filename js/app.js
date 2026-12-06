@@ -367,7 +367,6 @@
 
   let telaAtual = '';
   function render() {
-    fecharPrevia();                                   // a janelinha não atravessa a troca de tela
     const { partes, params } = rota();
     const tela = partes[0] || 'inicio';
     if (telaAtual === 'ler' && tela !== 'ler') VP_LEITOR.parar();
@@ -539,7 +538,7 @@
     if (ret.erro) S.loginErro = ret.erro;
     aplicarOneDrive(LS.ler(K_OD));
     aplicarProducao(VP_PROD.doCache());
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', () => { fecharPrevia(); render(); });   // a janelinha não atravessa a troca de tela
     window.addEventListener('popstate', render);
     render();
     atualizarProducao();

@@ -5,7 +5,7 @@ window.VP_CONFIG = {
   OBRA: 'Santa Catarina',
 
   // Login Microsoft (contas pessoais). Preencher com o "ID do aplicativo (cliente)" do registro no Entra.
-  CLIENT_ID: '',
+  CLIENT_ID: 'af17e9f9-6f22-4d43-8417-237fec392fbc',
   AUTORIDADE: 'https://login.microsoftonline.com/consumers',
   ESCOPOS: 'Files.Read offline_access',
 

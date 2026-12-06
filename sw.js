@@ -1,6 +1,6 @@
 /* sw.js — deixa o app instalável e abre a casca sem rede.
    Rede primeiro. Nunca intercepta login, Graph, OneDrive nem o Apps Script (dados sempre ao vivo). */
-const CACHE = 'visia-projetos-v1';
+const CACHE = 'visia-projetos-v2';
 const CASCA = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/util.js', 'js/parser.js', 'js/auth.js', 'js/graph.js',
   'js/producao.js', 'js/etiquetas.js', 'js/leitor.js', 'js/app.js', 'vendor/qrcode-generator.js', 'vendor/html5-qrcode.min.js',
   'manifest.json', 'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png'];

@@ -367,6 +367,7 @@
 
   let telaAtual = '';
   function render() {
+    fecharPrevia();                                   // a janelinha não atravessa a troca de tela
     const { partes, params } = rota();
     const tela = partes[0] || 'inicio';
     if (telaAtual === 'ler' && tela !== 'ler') VP_LEITOR.parar();

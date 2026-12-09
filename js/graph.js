@@ -27,11 +27,12 @@ const VP_GRAPH = (() => {
 
   const codCaminho = p => p.split('/').map(encodeURIComponent).join('/');
 
-  async function pastaRaiz() {
-    try { return await g('/me/drive/root:/' + codCaminho(C.PASTA)); }
+  async function pastaRaiz(caminho, reservaId) {
+    try { return await g('/me/drive/root:/' + codCaminho(caminho || C.PASTA)); }
     catch (e) {
-      if (e instanceof ErroLogin || !C.PASTA_ID) throw e;
-      return g('/me/drive/items/' + encodeURIComponent(C.PASTA_ID));
+      const id = caminho ? reservaId : C.PASTA_ID;
+      if (e instanceof ErroLogin || !id) throw e;
+      return g('/me/drive/items/' + encodeURIComponent(id));
     }
   }
 
@@ -97,14 +98,32 @@ const VP_GRAPH = (() => {
     return itens;
   }
 
-  async function listarTudo(progresso) {
-    const raiz = await pastaRaiz();
+  async function arquivosDe(raiz, progresso) {
     let brutos;
     try { brutos = await porDelta(raiz, progresso); }
     catch (e) { if (e instanceof ErroLogin) throw e; brutos = await porFilhos(raiz, progresso); }
     let arquivos = montar(raiz, brutos);
     if (!arquivos.length && brutos.length) arquivos = montar(raiz, await porFilhos(raiz, progresso));
-    return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos, em: new Date().toISOString() };
+    return arquivos;
+  }
+
+  async function listarTudo(progresso) {
+    const raiz = await pastaRaiz();
+    const arquivos = await arquivosDe(raiz, progresso);
+    // pastas extras (ex.: book de esquadrias): o caminho dentro do app começa pelo prefixo; falha numa delas não derruba a lista
+    const extras = [];
+    for (const x of (C.PASTAS_EXTRA || [])) {
+      try {
+        const r = await pastaRaiz(x.caminho, x.id);
+        const lista = await arquivosDe(r, n => progresso && progresso(arquivos.length + n));
+        lista.forEach(a => { a.path = x.prefixo + (a.path ? '/' + a.path : ''); arquivos.push(a); });
+        extras.push({ prefixo: x.prefixo, id: r.id, webUrl: r.webUrl, n: lista.length });
+      } catch (e) {
+        if (e instanceof ErroLogin) throw e;
+        extras.push({ prefixo: x.prefixo, erro: e.status === 404 ? 'pasta não encontrada' : (e.message || 'falha na leitura') });
+      }
+    }
+    return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos, extras, em: new Date().toISOString() };
   }
 
   // miniatura da pré-visualização (URL temporária, não é guardada). Pede 1600 px para o zoom ficar legível;

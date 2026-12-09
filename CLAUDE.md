@@ -12,6 +12,7 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 - Dados do OneDrive: Microsoft Graph v1.0 (`/me/drive`), lidos no navegador do Thiago.
 - Peças e cronograma: Apps Script do app de produção, ações `produtos`, `listar_pecas` e `abastecimento` por JSONP (só leitura).
 - Visualizador de PDF: PDF.js 3.11.174, build legado (vendor/pdfjs, Apache-2.0), em `js/visor.js`.
+- Esquadrias: o caderno de esquadrias (PDF) é lido no aparelho com o mesmo PDF.js (`js/esquadrias.js`, texto + posição).
 - Leitor: html5-qrcode 2.3.8 (vendor/), Code 128 + Code 39 + QR, mesmo ajuste do leitor do app de produção.
 - QR: qrcode-generator 1.4.4 (vendor/). Code 39: implementação própria em `js/etiquetas.js`.
 - PWA: `manifest.json` + `sw.js` (rede primeiro; nunca guarda chamadas ao Graph, ao login nem ao Apps Script).
@@ -22,13 +23,29 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
   link do OneDrive não entram em commit. O repositório é público (GitHub Pages gratuito).
 - Fonte única: a pasta `Documentos/3. Engenharia/Visia/05 - Projetos/Santa Catarina`.
   Existe uma cópia antiga em `3. Engenharia/...` na raiz do OneDrive: o app a ignora.
+- Pasta extra (`PASTAS_EXTRA` no config): `05 - Projetos/BOOK DE ESQUADRIAS/260 - PENITENCIARIAS DE SANTA CATARINA`.
+  Entra na lista com o caminho começando em `BOOK DE ESQUADRIAS/`; todo PDF dali é do tipo `ESQ` (caderno de esquadrias).
+  Se a pasta não existir, o app segue sem esquadrias. Revisão velha vai para `_OBSOLETOS` (ignorada).
 - Pastas ignoradas: `_SINCRONIZACAO`, `Claude outputs`, `_OBSOLETOS`, qualquer pasta que comece com `_`.
 - Classificação só pelo nome do arquivo e das pastas (`js/parser.js`). Nada de status do Autodoc.
 - Revisão: a maior revisão do mesmo código é a ÚLTIMA; as outras ficam no relógio de cada prancha (histórico)
   e no filtro "Atual + antigas". Empate de revisão (ex.: `_00` e `_R00`): vence o arquivo modificado por último.
-- Ordem das pranchas no módulo: Arquitetônico (3D), Hidrossanitário, Elétrico, depois o resto (`TIPOS[].ordem`).
-- Tela do módulo: pranchas do módulo, documentos do raio, e por último os componentes (fechados; abrem
-  sozinhos quando o módulo foi aberto pela leitura de uma peça).
+- Ordem das pranchas no módulo: Arquitetônico (3D), Hidrossanitário, Elétrico, ESQUADRIAS, depois o resto (`TIPOS[].ordem`;
+  ESQ = 3,5). Decisão do Thiago em 09/12/2026.
+- Tela do módulo: pranchas do módulo (com o bloco de esquadrias em 4º), documentos do raio (inclui o caderno que cobre
+  o raio), e por último os componentes (fechados; abrem sozinhos quando o módulo foi aberto pela leitura de uma peça).
+- Esquadrias por módulo (decisões de 09/12/2026):
+  - Saem das tabelas do caderno atual: "2.3/2.4 Tabela de Portas/Janelas de Aço por Módulo" (colunas lado a lado ou
+    empilhadas) e "Tabela de Esquadria por módulo" (Raio 01). Linhas antes do 1º código de módulo de uma coluna = do raio.
+  - Valem para o módulo pelo código, em QUALQUER obra (o caderno é de outra obra; "esquadrias são iguais em qualquer obra").
+  - No módulo: "Instalar na fábrica" / "Instalar na obra"; código, descrição (do carimbo do detalhe), vão e quantidade.
+    Tocar abre o caderno no visualizador direto na página do detalhe (`VP_VISOR.abrir(d, {pagina, rotulo})`).
+  - O que está nos totais do raio (2.1/2.2) e em nenhum módulo vira "Do raio NN, sem módulo no caderno" (recolhido).
+    Cabeçalho "RAIO 02, 03, 04 E 05" vale para os quatro raios. Página sem "RAIO nn" (implantação) fica fora.
+  - Cada caderno é lido uma vez no aparelho e o resultado fica em `vp_esq` (`{id: {m: data do arquivo, ind}}`);
+    lê de novo quando o arquivo muda no OneDrive ou quando `VP_ESQ.VERSAO` muda. O PDF fica no cache `vp-pdfs`.
+  - Selo ESQ no cartão do módulo; filtro Documento "Com esquadrias" / "Sem esquadrias no caderno"; busca pelo código
+    da esquadria (código → caderno no detalhe + módulos que usam).
 - Cronograma (`abastecimento`): "na linha" = `data_entrada ≤ hoje ≤ data_saida` (sem saída: só no dia da
   entrada), hoje no fuso do aparelho. DESTAQUE só para quem ENTRA hoje (selo verde) ou SAI hoje (selo laranja):
   primeiro nos cartões e no bloco "Hoje na produção" da Visão geral. Os outros da linha levam só o selo discreto
@@ -38,6 +55,7 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 - Navegação: menu lateral no PC (recolhível, guardado em `vp_menu_curto`), menu estreito que abre por cima no
   tablet (700–1079 px), barra embaixo no celular (Início, Projetos, Módulos, Documentos, Mais).
 - Filtros são listas com seta (`<select data-f="grupo.campo">`), guardados no aparelho (`vp_fm`, `vp_fd`).
+  Tabelas de esquadrias lidas ficam em `vp_esq` (apagadas em "Apagar tudo deste aparelho").
   Favoritos (`vp_favs`), últimos abertos (`vp_recentes`) e pesquisas recentes (`vp_buscas`) também ficam só no aparelho.
 - Uma prancha pode valer para vários módulos: pasta "MI-1-02 - MI-1-34", piso "MI-1-05-06-07-08…".
 - Documento sem módulo no nome fica em "do raio" (dentro de cada módulo do raio) ou em "Geral".
@@ -75,7 +93,8 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 | `#/revisoes` | atualizações recentes e documentos com mais de uma revisão |
 | `#/favoritos` | módulos favoritos |
 | `#/mais` | atalhos do celular (revisões, favoritos, leitor, etiquetas, configurações) |
-| `#/m/{MODULO}` | módulo (ex.: `#/m/MI-1-05`): pranchas, documentos do raio, componentes (fechados) |
+| `#/m/{MODULO}` | módulo (ex.: `#/m/MI-1-05`): pranchas, esquadrias (4º bloco), documentos do raio, componentes (fechados) |
+| `#/m/{MODULO}?cat=ESQ` | módulo já filtrado na categoria (vem da busca de esquadria; o endereço é limpo) |
 | `#/p/{ID_PECA}` | peça: dados do cadastro e pranchas ligadas |
 | `#/busca?q={texto}` | resultado de busca |
 | `#/ler` | leitor de etiqueta |
@@ -96,6 +115,11 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 - `GET /me/drive/items/{id}/thumbnails?select=c1600x1600` → miniatura da pré-visualização (zoom); se não vier,
   `GET …/thumbnails` padrão. URL temporária, não é guardada.
 - `GET /me/drive/items/{id}` → `@microsoft.graph.downloadUrl` para o visualizador (reserva: `…/content`).
+- Pastas extras: mesmo `root:/{caminho}` + `delta` (reserva `children`); falha numa extra não derruba a lista.
+
+### Testes
+- `node tests/parser.test.js` e `node tests/esquadrias.test.js` (caderno FICTÍCIO em `tests/fixtures/`, gerado por
+  `tests/gerar_caderno_ficticio.py`). Teste com caderno real roda só fora do repositório.
 
 ### Apps Script do app de produção (só leitura, JSONP com `callback`)
 - `action=produtos` → `[{ id_produto, nome_produto, pecas:[id_peca], data_programada, data_saida }]`

@@ -15,8 +15,10 @@
     fd: Object.assign({ raio: '', escopo: '', cat: '', rev: 'atuais', ordem: 'data', q: '' }, LS.ler('vp_fd', {})),   // Documentos
     fmod: { q: '', cat: '', rev: 'atuais' }, fmodCod: '',                                                 // dentro do módulo
     menuCurto: !!LS.ler('vp_menu_curto', false),
+    esq: null, esqLendo: null, esqErro: null, esqFaltam: 0, esqRaioAberto: new Set(), extras: [],   // esquadrias (cadernos)
     _im: new Map(), _hoje: new Map(), _linha: new Map()
   };
+  const K_ESQ = 'vp_esq';
   const GUARDA = { fm: 'vp_fm', fd: 'vp_fd' };
   const $ = s => document.querySelector(s);
   const app = () => $('#app');
@@ -29,8 +31,50 @@
     cat.docs.forEach(x => { if (!porCodigo.has(x.codigo)) porCodigo.set(x.codigo, []); porCodigo.get(x.codigo).push(x); });
     porCodigo.forEach(l => l.sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev) || String(b.data).localeCompare(String(a.data))));
     cat.porCodigo = porCodigo;
-    S.cat = cat; S.odEm = d.em; S.raiz = d.raiz;
+    S.cat = cat; S.odEm = d.em; S.raiz = d.raiz; S.extras = d.extras || [];
+    aplicarEsquadrias();
+    setTimeout(atualizarEsquadrias, 300);
   }
+
+  /* esquadrias: cada caderno atual é lido uma vez no aparelho (tabelas por módulo, totais do raio e páginas de detalhe)
+     e o resultado fica em vp_esq; lê de novo só quando o arquivo muda no OneDrive ou a leitura muda (VP_ESQ.VERSAO) */
+  const cadernosAtuais = () => S.cat ? S.cat.docs.filter(d => d.tipo === 'ESQ' && d.ultima) : [];
+  const esqValido = (g, d) => g && g.m === (d.data || '') && g.ind && g.ind.versao === VP_ESQ.VERSAO;
+  function aplicarEsquadrias() {
+    if (typeof VP_ESQ === 'undefined') return;
+    const guard = LS.ler(K_ESQ, {}), cads = cadernosAtuais();
+    const lista = cads.filter(d => esqValido(guard[d.id], d)).map(d => ({ doc: d, ind: guard[d.id].ind }));
+    S.esq = lista.length ? VP_ESQ.juntar(lista) : null;
+    S.esqFaltam = cads.length - lista.length;
+  }
+  let lendoEsq = false;
+  async function atualizarEsquadrias(forcar) {
+    if (lendoEsq || !window.pdfjsLib || typeof VP_ESQ === 'undefined') return;
+    const guard = forcar ? {} : LS.ler(K_ESQ, {}), cads = cadernosAtuais();
+    let limpou = false;
+    Object.keys(guard).forEach(id => { if (!cads.some(d => d.id === id)) { delete guard[id]; limpou = true; } });   // caderno que saiu ou foi substituído
+    if (limpou || forcar) LS.gravar(K_ESQ, guard);
+    const faltam = cads.filter(d => !esqValido(guard[d.id], d));
+    if (!faltam.length) { aplicarEsquadrias(); return; }
+    lendoEsq = true; S.esqErro = null;
+    for (const d of faltam) {
+      try {
+        S.esqLendo = { txt: 'baixando o caderno…' }; renderStatus();
+        const b = await VP_VISOR.bytes(d, f => { S.esqLendo = { txt: 'baixando o caderno ' + Math.round(f * 100) + '%' }; renderStatus(); });
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(b.buf), isEvalSupported: false }).promise;
+        const ind = await VP_ESQ.ler(pdf, (pg, n) => { S.esqLendo = { txt: `lendo o caderno, pág. ${pg} de ${n}` }; renderStatus(); });
+        try { pdf.destroy(); } catch (_) {}
+        guard[d.id] = { m: d.data || '', em: new Date().toISOString(), ind };
+        if (!LS.gravar(K_ESQ, guard)) S.esqErro = 'sem espaço no aparelho para guardar as tabelas';
+      } catch (e) {
+        S.esqErro = e instanceof VP_GRAPH.ErroLogin ? 'entre com a conta Microsoft para ler o caderno' : (e.message || 'falha na leitura do caderno');
+      }
+    }
+    lendoEsq = false; S.esqLendo = null;
+    aplicarEsquadrias(); render();
+  }
+  const cadsDoRaio = r => (S.esq && r && S.esq.cadDoRaio.get(r) || []).map(id => S.cat && S.cat.porId.get(id)).filter(Boolean);
+  const num = n => String(n).replace('.', ',');
   function aplicarProducao(d) {
     if (!d) return;
     S.prodBruto = d; S.prod = VP_PROD.indexar(d.produtos, d.pecas);
@@ -92,7 +136,8 @@
     const ultimas = docs.filter(d => d.ultima);
     const tem = new Set(ultimas.map(d => d.tipo));
     const ultimaData = ultimas.reduce((a, d) => (d.data > a ? d.data : a), '');
-    const i = { codigo: cod, raio, raioNome, m, produtos, nPecas, docs, ultimas, tem, ultimaData };
+    const esqM = (S.esq && S.esq.porModulo.get(cod)) || [];        // vale para o módulo em qualquer obra
+    const i = { codigo: cod, raio, raioNome, m, produtos, nPecas, docs, ultimas, tem, ultimaData, esq: esqM };
     S._im.set(cod, i);
     return i;
   }
@@ -111,7 +156,12 @@
   const seloHoje = x => x.entraHoje ? '<span class="selo entra">ENTRA HOJE</span>' : x.saiHoje ? '<span class="selo sai">SAI HOJE</span>' : '';
   const seloLinha = x => `<span class="selo linha">na linha até ${esc(x.ateTxt)}</span>`;
   const raiosOrdenados = () => S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
-  const ondeDoc = d => d.modulos.length ? d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
+  const ondeDoc = d => d.tipo === 'ESQ' ? ondeCaderno(d) : d.modulos.length ? d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
+  function ondeCaderno(d) {
+    const r = S.esq && S.esq.raiosDoCad.get(d.id);
+    if (!r || !r.length) return 'Caderno de esquadrias';
+    return r.length === 1 ? 'Raio ' + r[0] : 'Raios ' + r.slice(0, 3).join(', ') + (r.length > 3 ? ` +${r.length - 3}` : '');
+  }
   const soData = dataCurta;
   function quando(iso) {
     const d = new Date(iso); if (isNaN(d)) { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
@@ -145,10 +195,17 @@
     removerPrevia(); fecharSugest();
     VP_VISOR.abrir(d, { substituir: daPrevia });
   }
+  // esquadria: abre o caderno direto na página do detalhe
+  function verEsquadria(cadId, pag, cod) {
+    const d = doc(cadId);
+    if (!d) { toast('Caderno de esquadrias não encontrado. Atualize a lista.'); return; }
+    removerPrevia(); fecharSugest();
+    VP_VISOR.abrir(d, { pagina: pag, rotulo: cod + (pag ? ' · pág. ' + pag : '') });
+  }
 
   /* ───────── pedaços de HTML ───────── */
   const SIGLA = { ARQ: 'ARQ', PAINEL_CAD: 'CAD', PAINEL_V: 'V', PISO_INF: 'P.I', PISO_SUP: 'P.S', PISO_TAB: 'TAB', TETO_GRC: 'GRC',
-    TETO_PLACA: 'PLC', TETO_EST: 'EST', TETO_TELHA: 'TEL', TETO_TAB: 'TAB', ELE: 'ELE', HID: 'HID', CAB: 'CAB', CADERNO: 'CDN', OUTRO: '·' };
+    TETO_PLACA: 'PLC', TETO_EST: 'EST', TETO_TELHA: 'TEL', TETO_TAB: 'TAB', ELE: 'ELE', HID: 'HID', ESQ: 'ESQ', CAB: 'CAB', CADERNO: 'CDN', OUTRO: '·' };
   const ic = (nome, tam = 18) => (ICONES[nome] || '').replace('<svg', `<svg width="${tam}" height="${tam}" aria-hidden="true"`);
 
   function cab(titulo, sub, op = {}) {
@@ -213,12 +270,52 @@
   // cartão de módulo: código, selo (entra/sai hoje em destaque; na linha discreto), estrela, pranchas, peças, ARQ/HID/ELE
   function cartaoMod(i) {
     const h = S._hoje.get(i.codigo), l = S._linha.get(i.codigo), fav = S.favs.has(i.codigo);
-    const disp = ['ARQ', 'HID', 'ELE'].map(t => i.tem.has(t) ? `<span class="dp ok">${t}</span>` : `<span class="dp falta">sem ${t}</span>`).join('');
+    const disp = ['ARQ', 'HID', 'ELE'].map(t => i.tem.has(t) ? `<span class="dp ok">${t}</span>` : `<span class="dp falta">sem ${t}</span>`).join('')
+      + (i.esq.length ? '<span class="dp esq">ESQ</span>' : '');
     return `<a class="mcard${h ? ' hoje' + (h.saiHoje && !h.entraHoje ? ' sai' : '') : ''}" href="#/m/${encodeURIComponent(i.codigo)}">
       <div class="mc-topo"><div class="mc-id">${h ? seloHoje(h) : l ? seloLinha(l) : ''}<b class="mc-cod">${esc(i.codigo)}</b></div>
         <button class="estrela${fav ? ' on' : ''}" data-fav="${esc(i.codigo)}" aria-label="${fav ? 'Tirar dos favoritos' : 'Marcar como favorito'}" aria-pressed="${fav}">★</button></div>
       <div class="mc-sub">${i.ultimas.length} prancha${i.ultimas.length === 1 ? '' : 's'} · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}</div>
       ${S.cat ? `<div class="mc-disp">${disp}</div>` : ''}</a>`;
+  }
+
+  // uma esquadria: código, descrição, vão, quantidade; toque abre o caderno na página do detalhe
+  function linhaEsq(x, comExec) {
+    const vao = x.larg && x.alt ? `Vão ${num(x.larg)} × ${num(x.alt)} cm` : 'Vão no detalhe';
+    const alvo = x.pag ? `role="link" tabindex="0" data-esq="${esc(x.cad)}" data-pag="${x.pag}" data-cod="${esc(x.cod)}"` : '';
+    return `<div class="item esq-l${x.pag ? '' : ' sem-det'}" ${alvo}><div class="ic t-ESQ">${x.tipo === 'P' ? 'PT' : x.tipo === 'J' ? 'JN' : 'ESQ'}</div>
+      <div class="tx"><div class="nm"><b>${esc(x.cod)}</b> · ${esc(x.desc)}</div>
+        <div class="sub">${vao}${comExec && x.exec ? ' · ' + (x.exec === 'OBRA' ? 'obra' : 'fábrica') : ''} · ${x.pag ? 'detalhe na pág. ' + x.pag : 'sem página de detalhe no caderno'}</div></div>
+      <div class="esq-q">${x.qtd}×</div></div>`;
+  }
+  // 4º bloco do módulo (depois do Elétrico): fábrica, obra e, recolhido, o que o caderno dá só para o raio
+  function blocoEsq(i, k) {
+    const cads = cadernosAtuais();
+    if (!cads.length) return '';
+    const casa = x => !k || chaveBusca(x.cod + ' ' + x.desc).includes(k);
+    const linhas = i.esq.filter(casa);
+    const doRaio = ((S.esq && i.raio && S.esq.porRaio.get(i.raio)) || []).filter(casa);
+    const cadIds = [...new Set([...i.esq.map(x => x.cad), ...((S.esq && i.raio && S.esq.cadDoRaio.get(i.raio)) || [])])];
+    const cad = doc(cadIds[0]) || (cads.length === 1 ? cads[0] : null);
+    let h = `<section class="grupo esq" id="esq"><div class="esq-cab"><h3>Esquadrias <span class="n">(${i.esq.length})</span></h3>
+      ${cad ? `<button class="btn sec mini" data-ver="${esc(cad.id)}">Abrir caderno</button>` : ''}</div>`;
+    if (!S.esq) {
+      h += S.esqLendo ? `<div class="vazio">Lendo o caderno de esquadrias… ${esc(S.esqLendo.txt)}</div>`
+        : `<div class="vazio">${S.esqErro ? 'Caderno de esquadrias não lido: ' + esc(S.esqErro) + '.' : 'Caderno de esquadrias ainda não lido neste aparelho.'} <button class="btn sec mini" data-acao="ler-esq">Ler agora</button></div>`;
+      return h + '</section>';
+    }
+    if (cad) h += `<div class="sub esq-origem">Caderno ${esc(cad.revTxt)} de ${esc(soData(cad.data))} · toque numa esquadria para abrir o detalhe</div>`;
+    if (!i.esq.length) h += '<div class="vazio">Este módulo não aparece nas tabelas por módulo do caderno.</div>';
+    else if (!linhas.length) h += '<div class="vazio">Nenhuma esquadria com essa busca.</div>';
+    [['FÁBRICA', 'Instalar na fábrica', 'ok'], ['OBRA', 'Instalar na obra', 'obra'], ['', 'Sem local de execução', '']].forEach(([ex, rot, cl]) => {
+      const l = linhas.filter(x => (x.exec || '') === ex); if (!l.length) return;
+      const un = l.reduce((a, x) => a + x.qtd, 0);
+      h += `<div class="esq-sec"><span class="tag ${cl}">${rot}</span><span class="sub">${l.length} código${l.length === 1 ? '' : 's'} · ${un} un.</span></div>
+        <div class="lista">${l.map(x => linhaEsq(x)).join('')}</div>`;
+    });
+    if (doRaio.length) h += `<details class="esq-raio" data-esqraio="${esc(i.raio)}" ${S.esqRaioAberto.has(i.raio) ? 'open' : ''}><summary><span>Do raio ${esc(i.raio)}, sem módulo no caderno <span class="n">(${doRaio.length})</span></span></summary>
+      <div class="lista">${doRaio.map(x => linhaEsq(x, true)).join('')}</div></details>`;
+    return h + '</section>';
   }
 
   // lista com seta (filtro). chave = "grupo.campo" (fm, fd ou fmod)
@@ -256,10 +353,18 @@
     if (S.prod) return { cor: 'ok', txt: `Cadastro: ${S.prod.total} peças` + (S.prodBruto && Array.isArray(S.prodBruto.cron) ? ` · cronograma ${S.prodBruto.cron.length} produtos` : '') };
     return { cor: 'erro', txt: 'Cadastro: não carregado' };
   }
+  function estadoEsq() {
+    const n = cadernosAtuais().length; if (!n) return null;
+    if (S.esqLendo) return { cor: 'lendo', txt: 'Esquadrias: ' + S.esqLendo.txt };
+    if (S.esqErro) return { cor: 'erro', txt: 'Esquadrias: ' + S.esqErro };
+    if (S.esq) return { cor: S.esqFaltam ? 'lendo' : 'ok', txt: `Esquadrias: ${S.esq.porModulo.size} módulos · ${n} caderno${n === 1 ? '' : 's'}` };
+    return { cor: 'erro', txt: 'Esquadrias: caderno ainda não lido' };
+  }
   function statusHtml() {
-    const o = estadoOD(), p = estadoProd();
+    const o = estadoOD(), p = estadoProd(), q = estadoEsq();
     return `<div class="st-l"><span class="pt ${o.cor}"></span><span>${esc(o.txt)}</span></div>
       <div class="st-l"><span class="pt ${p.cor}"></span><span>${esc(p.txt)}</span></div>
+      ${q ? `<div class="st-l"><span class="pt ${q.cor}"></span><span>${esc(q.txt)}</span></div>` : ''}
       <button class="st-btn" data-acao="atualizar">${ic('atualizar', 14)} Atualizar</button>`;
   }
   function renderStatus() {
@@ -322,7 +427,7 @@
       const ms = mods.filter(c => infoModulo(c).raio === r.raio);
       const nd = S.cat.docs.filter(d => d.ultima && d.raio === r.raio).length;
       const nh = ms.filter(c => S._linha.has(c)).length;
-      const nr = r.docs.map(doc).filter(d => d && d.ultima).length;
+      const nr = r.docs.map(doc).filter(d => d && d.ultima).length + cadsDoRaio(r.raio).length;
       return `<section class="bloco rcard"><h2>Raio ${esc(r.raio)} · ${esc(r.nome)}</h2>
         <div class="rc-num"><span><b>${ms.length}</b> módulos</span><span><b>${nd}</b> pranchas</span><span><b class="az">${nh}</b> na linha</span></div>
         <div class="btns"><a class="btn" href="#/modulos?raio=${encodeURIComponent(r.raio)}">Ver módulos</a>
@@ -339,13 +444,15 @@
     const raios = raiosOrdenados();
     h += `<div class="filtros f4">
       ${filtro('fm.raio', 'Raio', [['', 'Todos os raios'], ...raios.map(r => [r.raio, `Raio ${r.raio} · ${r.nome}`])], f.raio)}
-      ${filtro('fm.doc', 'Documento', [['', 'Todos'], ['ARQ', 'Com arquitetônico (3D)'], ['HID', 'Com hidrossanitário'], ['ELE', 'Com elétrico'], ['falta', 'Faltando ARQ, HID ou ELE']], f.doc)}
+      ${filtro('fm.doc', 'Documento', [['', 'Todos'], ['ARQ', 'Com arquitetônico (3D)'], ['HID', 'Com hidrossanitário'], ['ELE', 'Com elétrico'], ['falta', 'Faltando ARQ, HID ou ELE'], ['ESQ', 'Com esquadrias'], ['semESQ', 'Sem esquadrias no caderno']], f.doc)}
       ${filtro('fm.sit', 'Situação', [['', 'Todos'], ['hoje', 'Entra ou sai hoje'], ['linha', 'Na linha de produção'], ['fav', 'Favoritos'], ['compecas', 'Com peças cadastradas'], ['sempecas', 'Sem peças cadastradas']], f.sit)}
       ${filtro('fm.ordem', 'Ordenar', [['codigo', 'Código'], ['pranchas', 'Mais pranchas'], ['recente', 'Atualizado por último']], f.ordem)}</div>`;
     const lista = modulosConhecidos().map(infoModulo).filter(i => {
       if (f.raio && i.raio !== f.raio) return false;
       if (f.doc === 'falta' && ['ARQ', 'HID', 'ELE'].every(t => i.tem.has(t))) return false;
       if (['ARQ', 'HID', 'ELE'].includes(f.doc) && !i.tem.has(f.doc)) return false;
+      if (f.doc === 'ESQ' && !i.esq.length) return false;
+      if (f.doc === 'semESQ' && i.esq.length) return false;
       if (f.sit === 'hoje' && !H.has(i.codigo)) return false;
       if (f.sit === 'linha' && !S._linha.has(i.codigo)) return false;
       if (f.sit === 'fav' && !S.favs.has(i.codigo)) return false;
@@ -389,7 +496,8 @@
     const docs = S.cat.docs.filter(d => {
       if (f.rev !== 'todas' && !d.ultima) return false;
       if (f.raio === 'geral' && (d.raio || d.modulos.length)) return false;
-      if (f.raio && f.raio !== 'geral' && d.raio !== f.raio && !(!d.raio && d.modulos.some(c => infoModulo(c).raio === f.raio))) return false;
+      if (f.raio && f.raio !== 'geral' && d.raio !== f.raio && !(!d.raio && d.modulos.some(c => infoModulo(c).raio === f.raio))
+        && !(d.tipo === 'ESQ' && S.esq && (S.esq.raiosDoCad.get(d.id) || []).includes(f.raio))) return false;
       if (f.escopo === 'modulo' && !d.modulos.length) return false;
       if (f.escopo === 'raio' && d.modulos.length) return false;
       if (f.cat && d.tipo !== f.cat) return false;
@@ -445,7 +553,7 @@
     if (S.fmodCod !== cod) { S.fmod = { q: '', cat: '', rev: 'atuais' }; S.fmodCod = cod; }
     const i = infoModulo(cod), hj = S._hoje.get(cod), ln = S._linha.get(cod), fav = S.favs.has(cod), f = S.fmod;
     const irmaos = i.m ? [...i.m.irmaos].sort(ordemMod) : [];
-    let h = cab(esc(cod), `${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') + ' · ' : ''}${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}`, {
+    let h = cab(esc(cod), `${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') + ' · ' : ''}${i.ultimas.length} pranchas · ${i.esq.length ? i.esq.length + ' esquadria' + (i.esq.length === 1 ? '' : 's') + ' · ' : ''}${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}`, {
       voltar: true,
       selo: hj ? `<span class="selo-hoje${hj.entraHoje ? ' entra' : ' sai'}">${hj.entraHoje ? 'Entra na linha hoje' : 'Sai da linha hoje'}${hj.entraHoje && !hj.saiHoje ? ' · até ' + esc(hj.ateTxt) : ''}</span>`
         : ln ? `<span class="selo-linha">Na linha de produção · até ${esc(ln.ateTxt)}</span>` : '',
@@ -461,22 +569,33 @@
     if (pLida) h += `<div class="bloco"><h2>Peça lida</h2><div class="lista">${itemPeca(pLida, true)}</div></div>`;
 
     // filtros do módulo
-    const tiposMod = [...new Set(i.ultimas.map(d => d.tipo))].sort(ordemTipo);
-    const conta = t => i.ultimas.filter(d => d.tipo === t).length;
+    const temCad = cadernosAtuais().length > 0;
+    const tiposMod = [...new Set([...i.ultimas.map(d => d.tipo), ...(temCad ? ['ESQ'] : [])])].sort(ordemTipo);
+    const conta = t => t === 'ESQ' ? i.esq.length : i.ultimas.filter(d => d.tipo === t).length;
+    const nomeCat = t => t === 'ESQ' ? 'Esquadrias' : T[t].nome;
     h += `<div class="filtros f3">${campoTexto('fmod.q', 'Buscar neste módulo', f.q, 'nome do arquivo ou painel', 'f-modq')}
-      ${filtro('fmod.cat', 'Categoria', [['', 'Todas'], ...tiposMod.map(t => [t, `${T[t].nome} (${conta(t)})`])], f.cat)}
+      ${filtro('fmod.cat', 'Categoria', [['', 'Todas'], ...tiposMod.map(t => [t, `${nomeCat(t)} (${conta(t)})`])], f.cat)}
       ${filtro('fmod.rev', 'Revisão', [['atuais', 'Só a revisão atual'], ['todas', 'Atual + antigas']], f.rev)}</div>`;
     const k = chaveBusca(f.q);
     const docs = i.docs.filter(d => (f.rev === 'todas' || d.ultima) && (!f.cat || d.tipo === f.cat) &&
       (!k || chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k))));
     const lateral = `<aside class="cats" aria-label="Categorias"><div class="rot">CATEGORIAS</div>
-      ${[['', 'Todas', i.ultimas.length], ...tiposMod.map(t => [t, T[t].nome, conta(t)])].map(([t, rot, n]) => `<button class="cat${f.cat === t ? ' on' : ''}" data-fcat="${t}"><span>${esc(rot)}</span><span class="n">${n}</span></button>`).join('')}</aside>`;
+      ${[['', 'Todas', i.ultimas.length], ...tiposMod.map(t => [t, nomeCat(t), conta(t)])].map(([t, rot, n]) => `<button class="cat${f.cat === t ? ' on' : ''}" data-fcat="${t}"><span>${esc(rot)}</span><span class="n">${n}</span></button>`).join('')}</aside>`;
     h += `<div class="mod-corpo">${S.cat && i.ultimas.length ? lateral : ''}<div class="mod-docs">`;
-    h += `<section class="bloco"><h2>Pranchas do módulo <span class="n">${docs.filter(d => d.ultima).length}</span></h2>`;
-    h += !S.cat ? vazioOD() : !i.docs.length ? '<div class="vazio">Nenhuma prancha com este código no nome.</div>'
-      : docs.length ? porTipo(docs, 'mod:' + cod) : '<div class="vazio">Nenhuma prancha com esse filtro neste módulo.</div>';
+    // ordem: ARQ → HID → ELE → ESQUADRIAS → o resto
+    const soEsq = f.cat === 'ESQ', esqH = !S.cat || (f.cat && !soEsq) ? '' : blocoEsq(i, k);
+    const vis = soEsq ? [] : docs, oEsq = T.ESQ.ordem;
+    h += `<section class="bloco"><h2>${soEsq ? 'Esquadrias do módulo' : 'Pranchas do módulo'} <span class="n">${soEsq ? i.esq.length : docs.filter(d => d.ultima).length}</span></h2>`;
+    if (!S.cat) h += vazioOD();
+    else {
+      if (!soEsq && !i.docs.length) h += '<div class="vazio">Nenhuma prancha com este código no nome.</div>';
+      else if (!soEsq && !docs.length && !esqH) h += '<div class="vazio">Nenhuma prancha com esse filtro neste módulo.</div>';
+      const antes = vis.filter(d => T[d.tipo].ordem < oEsq), depois = vis.filter(d => T[d.tipo].ordem > oEsq);
+      h += (antes.length ? porTipo(antes, 'mod:' + cod) : '') + esqH + (depois.length ? porTipo(depois, 'mod:' + cod) : '');
+    }
     h += '</section>';
-    const doRaio = S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc).filter(d => d && (f.rev === 'todas' || d.ultima)) : [];
+    const doRaio = [...(S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc).filter(d => d && (f.rev === 'todas' || d.ultima)) : []),
+      ...cadsDoRaio(i.raio)];
     if (doRaio.length) h += `<section class="bloco"><h2>Documentos do raio ${esc(i.raio)} <span class="n">${doRaio.filter(d => d.ultima).length}</span></h2>${porTipo(doRaio, 'mraio:' + i.raio)}</section>`;
 
     // componentes (cadastro): no fim, fechados; abrem sozinhos quando veio de uma peça lida
@@ -516,7 +635,7 @@
   function telaBusca(q) {
     const k = chaveBusca(q);
     if (!k) return telaInicio();
-    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, peças, OP e pranchas', { voltar: true }) + avisos();
+    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, peças, OP, esquadrias e pranchas', { voltar: true }) + avisos();
     const antes = h;
     const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
     if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
@@ -527,6 +646,18 @@
       if (pecas.length) {
         const lim = S.mais.buscaPecas ? pecas.length : 30;
         h += `<div class="bloco"><h2>Peças do cadastro <span class="n">${pecas.length}</span></h2><div class="lista">${pecas.slice(0, lim).map(p => itemPeca(p)).join('')}</div>${pecas.length > lim ? `<button class="mostrar" data-mais="buscaPecas">Mostrar mais ${pecas.length - lim}</button>` : ''}</div>`;
+      }
+    }
+    if (S.esq) {
+      const cods = [...S.esq.codigos.values()].filter(c => chaveBusca(c.cod).includes(k) || chaveBusca(c.desc).includes(k))
+        .sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true }));
+      if (cods.length) {
+        const lim = S.mais.buscaEsq ? cods.length : 20;
+        h += `<div class="bloco"><h2>Esquadrias <span class="n">${cods.length}</span></h2><div class="lista">${cods.slice(0, lim).map(c => {
+          const mods = [...c.mods.keys()].sort(ordemMod);
+          return linhaEsq({ cod: c.cod, desc: c.desc, tipo: c.tipo, larg: c.larg, alt: c.alt, pag: c.pag, cad: c.cad, qtd: c.un })
+            .replace(/<\/div>$/, '') + `<div class="esq-mods">${mods.slice(0, 40).map(m => `<a class="fchip" href="#/m/${encodeURIComponent(m)}?cat=ESQ">${esc(m)} · ${c.mods.get(m)}×</a>`).join('')}${mods.length > 40 ? `<span class="sub">+${mods.length - 40}</span>` : ''}${!mods.length ? '<span class="sub">só na lista do raio (sem módulo no caderno)</span>' : ''}</div></div>`;
+        }).join('')}</div>${cods.length > lim ? `<button class="mostrar" data-mais="buscaEsq">Mostrar mais ${cods.length - lim}</button>` : ''}</div>`;
       }
     }
     if (S.cat) {
@@ -602,7 +733,8 @@
         <div class="sub">${VP_AUTH.temSessao() ? 'Conectado neste aparelho.' : 'Não conectado neste aparelho.'}</div>
         <div class="btns" style="margin-top:8px">${VP_AUTH.temSessao() ? '<button class="btn sec" data-acao="sair">Sair</button>' : `<button class="btn" data-acao="entrar" ${cid ? '' : 'disabled'}>Entrar</button>`}
           <button class="btn sec" data-acao="atualizar">${ic('atualizar', 18)} Atualizar agora</button></div>
-        <div class="sub" style="margin-top:8px">Pasta lida: <code>${esc(C.PASTA)}</code></div></div>
+        <div class="sub" style="margin-top:8px">Pasta lida: <code>${esc(C.PASTA)}</code></div>
+        ${(C.PASTAS_EXTRA || []).map(x => { const st = S.extras.find(e => e.prefixo === x.prefixo); return `<div class="sub" style="margin-top:4px">Também: <code>${esc(x.caminho)}</code>${st ? (st.erro ? ` <span class="tag falta">${esc(st.erro)}</span>` : ` · ${st.n} arquivo(s)`) : ''}</div>`; }).join('')}</div>
       <div class="bloco"><h2>Sincronização</h2><div class="status-bloco" id="status-ini">${statusHtml()}</div></div>
       <div class="bloco"><h2>Login Microsoft (uma vez)</h2>
         ${C.CLIENT_ID ? `<div class="sub">Client ID configurado no app.</div>` : `<label class="campo"><span>ID do aplicativo (cliente)</span><input id="cid" value="${esc(cid)}" placeholder="00000000-0000-0000-0000-000000000000"></label><button class="btn" data-acao="salvar-cid">Salvar neste aparelho</button>`}
@@ -614,7 +746,7 @@
         </ol></div>
       <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos, o cadastro, os favoritos e os PDFs já abertos ficam guardados aqui para abrir rápido e sem internet. Nada vai para o GitHub.</div>
         <div class="sub" id="cache-pdf" style="margin-top:6px">PDFs guardados: calculando…</div>
-        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button><button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
+        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button>${cadernosAtuais().length ? '<button class="btn sec" data-acao="reler-esq">Ler os cadernos de esquadrias de novo</button>' : ''}<button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
   }
 
   /* ───────── navegação (lateral e barra de baixo) ───────── */
@@ -657,6 +789,22 @@
     }
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k)).slice(0, 5);
     if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? (S._hoje.get(c).entraHoje ? ' · ENTRA HOJE' : ' · SAI HOJE') : S._linha.has(c) ? ' · na linha' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    if (S.esq) {
+      const cods = [...S.esq.codigos.values()].filter(c => chaveBusca(c.cod).includes(k)).sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true })).slice(0, 5);
+      if (cods.length) {
+        const itens = [];
+        cods.forEach(c => {
+          const sub = `${c.un} un. em ${c.mods.size} módulo${c.mods.size === 1 ? '' : 's'}${c.larg ? ' · vão ' + num(c.larg) + ' × ' + num(c.alt) : ''}${c.pag ? ' · detalhe pág. ' + c.pag : ''}`;
+          itens.push(lin(c.tipo === 'P' ? 'PT' : c.tipo === 'J' ? 'JN' : 'ESQ', `${c.cod} · ${c.desc}`, sub,
+            c.pag ? `data-esq="${esc(c.cad)}" data-pag="${c.pag}" data-cod="${esc(c.cod)}"` : `href="#/busca?q=${encodeURIComponent(c.cod)}"`));
+          if (cods.length <= 2) [...c.mods].sort((a, b) => ordemMod(a[0], b[0])).slice(0, 3).forEach(([m, n]) => {
+            const r = infoModulo(m).raio;
+            itens.push(lin('MÓD', `${m} · ${n}× ${c.cod}`, r ? 'Raio ' + r : '', `href="#/m/${encodeURIComponent(m)}?cat=ESQ"`));
+          });
+        });
+        g.push(['ESQUADRIAS', itens]);
+      }
+    }
     if (S.prod) {
       const pecas = [], op = S.prod.porSerial.get(String(q).trim().toUpperCase());
       if (op) pecas.push(op);
@@ -676,7 +824,7 @@
     const k = chaveBusca(q.value);
     if (!g.length && !k) { fecharSugest(); return; }
     s.innerHTML = g.map(([nome, itens]) => `<div class="sg-g">${nome}</div>${itens.join('')}`).join('') +
-      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), da peça ou a OP.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
+      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), da peça, a OP ou o código da esquadria.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
     s.hidden = false; q.setAttribute('aria-expanded', 'true');
   }
   function montarBusca() {
@@ -729,7 +877,14 @@
     if (tela === 'ler' && telaAtual === 'ler' && $('#reader')) { renderStatus(); return; }   // não reinicia a câmera
     let h;
     try {
-      if (tela === 'm') h = telaModulo(partes[1] || '', params.get('peca'));
+      if (tela === 'm') {
+        if (params.get('cat') && !params.get('peca')) {      // ex.: #/m/MI-1-05?cat=ESQ (vindo da busca): abre já filtrado e limpa o endereço
+          const c = P.normModulo(partes[1] || '') || partes[1] || '';
+          S.fmodCod = c; S.fmod = { q: '', cat: params.get('cat'), rev: 'atuais' };
+          history.replaceState(history.state, '', location.hash.split('?')[0]);
+        }
+        h = telaModulo(partes[1] || '', params.get('peca'));
+      }
       else if (tela === 'p') h = telaPeca(partes.slice(1).join('/'));
       else if (tela === 'busca') h = telaBusca(params.get('q') || '');
       else if (tela === 'projetos') h = telaProjetos();
@@ -927,6 +1082,7 @@
     const fav = t.closest('[data-fav]'); if (fav) { e.preventDefault(); e.stopPropagation(); alternarFav(fav.dataset.fav); return; }
     const hist = t.closest('[data-hist]'); if (hist) { e.preventDefault(); e.stopPropagation(); const k = hist.dataset.hist; S.histAberto.has(k) ? S.histAberto.delete(k) : S.histAberto.add(k); render(); return; }
     const prev = t.closest('[data-prev]'); if (prev) { e.preventDefault(); e.stopPropagation(); abrirPrevia(prev.dataset.prev); return; }
+    const eq = t.closest('[data-esq]'); if (eq && !t.closest('a[href]')) { e.preventDefault(); e.stopPropagation(); verEsquadria(eq.dataset.esq, +eq.dataset.pag, eq.dataset.cod); return; }
     const ver = t.closest('[data-ver]'); if (ver) { e.preventDefault(); e.stopPropagation(); verDoc(ver.dataset.ver); return; }
     const ab = t.closest('[data-abrir]'); if (ab) { e.preventDefault(); e.stopPropagation(); abrirUrl(ab.dataset.abrir); return; }
     const fc = t.closest('[data-fcat]'); if (fc) { S.fmod.cat = fc.dataset.fcat; render(); return; }
@@ -940,8 +1096,10 @@
     else if (a === 'sair') { VP_AUTH.sair(); toast('Saiu da conta neste aparelho.'); render(); }
     else if (a === 'atualizar') { atualizarProducao(); atualizarOneDrive(true); }
     else if (a === 'salvar-cid') { const v = ($('#cid') || {}).value || ''; if (!/^[0-9a-f-]{36}$/i.test(v.trim())) { toast('O ID tem o formato 00000000-0000-0000-0000-000000000000.'); return; } VP_AUTH.definirClientId(v); toast('Salvo. Agora toque em Entrar.'); render(); }
-    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os favoritos, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token', 'vp_favs', 'vp_recentes', 'vp_buscas'].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
+    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os favoritos, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token', 'vp_favs', 'vp_recentes', 'vp_buscas', K_ESQ].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
     else if (a === 'limpar-pdf') { await VP_VISOR.limparCache(); toast('PDFs guardados apagados.'); render(); }
+    else if (a === 'ler-esq') { atualizarEsquadrias(); render(); }
+    else if (a === 'reler-esq') { toast('Lendo os cadernos de esquadrias de novo…'); atualizarEsquadrias(true); }
     else if (a === 'etq-todos') { (SEL._visiveis || []).forEach(x => { if (SEL.aba === 'mod') SEL.mods.add(x); else if (x.serial) SEL.pecas.add(x.id_peca); }); render(); }
     else if (a === 'etq-nenhum') { SEL.aba === 'mod' ? SEL.mods.clear() : SEL.pecas.clear(); render(); }
     else if (a === 'etq-imprimir') {
@@ -957,7 +1115,10 @@
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') fecharPrevia();
-    if (e.key === 'Enter') { const el = e.target.closest && e.target.closest('[data-ver][role=link]'); if (el) verDoc(el.dataset.ver); }
+    if (e.key === 'Enter') {
+      const q = e.target.closest && e.target.closest('[data-esq][role=link]'); if (q) { verEsquadria(q.dataset.esq, +q.dataset.pag, q.dataset.cod); return; }
+      const el = e.target.closest && e.target.closest('[data-ver][role=link]'); if (el) verDoc(el.dataset.ver);
+    }
   });
   // filtros: listas com seta mudam na hora; campos de texto esperam a pessoa parar de digitar
   function aplicarFiltro(el) {
@@ -979,14 +1140,16 @@
     if (e.target.dataset.form === 'manual') { e.preventDefault(); const v = ($('#manual') || {}).value || ''; if (v.trim()) resolverLeitura(v.trim()); }
   });
   document.addEventListener('toggle', e => {
-    const d = e.target; if (!d.dataset || !d.dataset.comp) return;
+    const d = e.target; if (!d.dataset) return;
+    if (d.dataset.esqraio) { d.open ? S.esqRaioAberto.add(d.dataset.esqraio) : S.esqRaioAberto.delete(d.dataset.esqraio); return; }
+    if (!d.dataset.comp) return;
     d.open ? S.compAberto.add(d.dataset.comp) : S.compAberto.delete(d.dataset.comp);
   }, true);
 
   /* ───────── início ───────── */
   async function iniciar() {
     montarNav(); montarBusca();
-    VP_VISOR.configurar({ revisoes: revisoesDe, aoAbrir: d => registrarRecente(d.id) });
+    VP_VISOR.configurar({ revisoes: revisoesDe, aoAbrir: d => registrarRecente(d.id), onde: d => d.tipo === 'ESQ' ? ondeCaderno(d) : '' });
     const ret = await VP_AUTH.tratarRetorno();
     if (ret.erro) S.loginErro = ret.erro;
     aplicarOneDrive(LS.ler(K_OD));

@@ -13,6 +13,12 @@ window.VP_CONFIG = {
   PASTA: 'Documentos/3. Engenharia/Visia/05 - Projetos/Santa Catarina',
   PASTA_ID: '',   // reserva opcional: id do item da pasta, se o caminho mudar
 
+  // Outras pastas lidas junto (só leitura). "prefixo" vira a primeira pasta do caminho dentro do app,
+  // e é por ela que o parser reconhece o tipo (ex.: caderno de esquadrias). Pasta que não existir é pulada.
+  PASTAS_EXTRA: [
+    { caminho: 'Documentos/3. Engenharia/Visia/05 - Projetos/BOOK DE ESQUADRIAS/260 - PENITENCIARIAS DE SANTA CATARINA', prefixo: 'BOOK DE ESQUADRIAS' }
+  ],
+
   // Cadastro de peças do app de produção (Apps Script), só leitura.
   URL_PRODUCAO: 'https://script.google.com/macros/s/AKfycbyRmbuI33AEe4LJObYZZ4WPujjc3fyzAzHHMd1kli1pUQaar-Y99xulhfRgixecuoW0/exec',
 

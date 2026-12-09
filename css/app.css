@@ -426,3 +426,27 @@ body.com-visor{overflow:hidden}
 }
 @media(min-width:700px) and (max-width:1079px) and (orientation:portrait){.visor-paineis.dois{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
 @media(max-width:1079px){.bloco .atu .atu-l:nth-child(n+5){display:none}}
+
+/* ── esquadrias (caderno): 4º bloco do módulo, depois do Elétrico ── */
+.ic.t-ESQ,.item .ic.t-ESQ,.prev-cab .ic.t-ESQ{background:#F3ECFB;color:#6B3FA0}
+.dp.esq{background:#F3ECFB;color:#6B3FA0}
+.grupo.esq .esq-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 0}
+.grupo.esq .esq-cab h3{margin:0}
+.grupo.esq:first-child .esq-cab{margin-top:4px}
+.btn.mini{padding:6px 10px;font-size:13px;min-height:34px}
+.esq-origem{margin:2px 0 4px}
+.esq-sec{display:flex;align-items:center;gap:8px;margin:12px 0 2px}
+.tag.obra{background:#FFF3DC;color:#8A5300}
+.esq-sec .tag{font-weight:700}
+.item.esq-l{cursor:pointer;flex-wrap:wrap}
+.item.esq-l.sem-det{cursor:default}
+.item.esq-l .nm{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item.esq-l .nm b{font-weight:800}
+.esq-q{flex:none;font-size:15px;font-weight:800;padding:0 4px 0 6px}
+.esq-mods{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 2px 46px}
+details.esq-raio{margin-top:10px;border-top:1px solid #EEF0F4;padding-top:2px}
+details.esq-raio>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;font-size:13px;font-weight:600;color:var(--suave)}
+details.esq-raio>summary::-webkit-details-marker{display:none}
+details.esq-raio>summary::after{content:'Mostrar';flex:none;color:var(--azul)}
+details.esq-raio[open]>summary::after{content:'Esconder'}
+@media (max-width:699px){.esq-mods{padding-left:0}.item.esq-l .nm{white-space:normal}}

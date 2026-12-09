@@ -40,8 +40,8 @@ const VP_VISOR = (() => {
 
   /* ── um painel: um PDF com zoom, giro e gestos ── */
   class Painel {
-    constructor(host, d, aoMudar) {
-      this.d = d; this.host = host; this.aoMudar = aoMudar;
+    constructor(host, d, aoMudar, pagina) {
+      this.d = d; this.host = host; this.aoMudar = aoMudar; this.paginaInicial = pagina || 0;
       this.rot = 0; this.zoom = 1; this.fit = 1; this.pags = []; this.pdf = null; this.vivo = true; this.ouvintes = [];
       host.innerHTML = `<div class="vp-rot"></div><div class="visor-corpo"><div class="visor-pags"></div>
         <div class="visor-msg"><div class="giro"></div><div class="vp-prog">Abrindo…</div></div></div>`;
@@ -79,6 +79,7 @@ const VP_VISOR = (() => {
       this.obs = new IntersectionObserver(ents => ents.forEach(en => { if (en.isIntersecting) this.desenhar(this.pags[en.target.dataset.i - 1]); }), { root: this.corpo, rootMargin: '300px' });
       this.pags.forEach(p => this.obs.observe(p.wrap));
       this.medir(); this.aplicarZoom(1);
+      if (this.paginaInicial > 1) this.irPara(this.paginaInicial);        // ex.: detalhe da esquadria no caderno
       this.corpo.addEventListener('scroll', () => this.mudou('scroll'), { passive: true });
       this.pronto = true; this.mudou('zoom');
     }
@@ -122,6 +123,13 @@ const VP_VISOR = (() => {
       try { await marca.promise; } catch (_) { return; }          // cancelado por um zoom mais novo
       if (!this.vivo || !p.wrap.isConnected || p.tarefa !== marca) return;
       p.wrap.replaceChild(novo, p.cv); p.cv = novo; p.escalaFeita = escala; p.tarefa = null;
+    }
+    irPara(n) {
+      const p = this.pags[n - 1]; if (!p) return;
+      const c = this.corpo, r = p.wrap.getBoundingClientRect();
+      const folga = Math.max(8, (c.clientHeight - r.height) / 2);      // folha deitada no celular em pé: centraliza a página pedida
+      c.scrollTop = Math.max(0, r.top - c.getBoundingClientRect().top + c.scrollTop - folga);
+      this.desenhar(p);
     }
     girar() { this.rot = (this.rot + 90) % 360; this.medir(); this.aplicarZoom(1); }
     ajustar() { this.medir(); this.aplicarZoom(1); }
@@ -193,7 +201,7 @@ const VP_VISOR = (() => {
   const T = () => VP_PARSER.TIPOS;
   const revs = d => { const l = CFG.revisoes(d) || [d]; return l.length ? l : [d]; };
   const rotRev = r => `${r.revTxt}${r.ultima ? ' (atual)' : ' (substituída)'}`;
-  const ondeDe = d => d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') || (d.raio ? 'Raio ' + d.raio : 'Geral');
+  const ondeDe = d => (CFG.onde && CFG.onde(d)) || d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') || (d.raio ? 'Raio ' + d.raio : 'Geral');
   const ic = n => (ICONES[n] || '').replace('<svg', '<svg width="18" height="18" aria-hidden="true"');
   const ICO = {
     girar: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
@@ -220,7 +228,7 @@ const VP_VISOR = (() => {
     const opc = (sel, excluir) => lista.filter(r => r.id !== excluir).map(r => `<option value="${esc(r.id)}" ${r.id === sel ? 'selected' : ''}>${esc(rotRev(r))} · ${esc(soData(r.data))}</option>`).join('');
     $v('#visor-topo').innerHTML = `
       <button class="vbtn" data-vacao="fechar" aria-label="Voltar">←</button>
-      <div class="vtit"><div class="nm">${esc(d.nome)}</div><div class="sub">${esc(T()[d.tipo].nome)} · ${esc(ondeDe(d))} · ${esc(soData(d.data))}</div></div>
+      <div class="vtit"><div class="nm">${esc(d.nome)}</div><div class="sub">${V.rotulo ? '<b>' + esc(V.rotulo) + '</b> · ' : ''}${esc(T()[d.tipo].nome)} · ${esc(ondeDe(d))} · ${esc(soData(d.data))}</div></div>
       <div class="vferr">
         ${lista.length > 1 ? `<label class="vsel ${d.ultima ? 'atual' : 'velha'}"><span class="vsel-r">Revisão</span><select data-vsel="0" aria-label="Revisão">${opc(d.id)}</select></label>` : `<span class="vsel-fixo ${d.ultima ? 'atual' : 'velha'}">${esc(d.revTxt)}</span>`}
         ${comp ? `<label class="vsel comp"><span class="vsel-r">Comparar com</span><select data-vsel="1" aria-label="Comparar com a revisão">${opc(comp.id, d.id)}</select></label>` : ''}
@@ -280,7 +288,8 @@ const VP_VISOR = (() => {
   function abrirPainel(i, d) {
     if (V.paineis[i]) V.paineis[i].destruir();
     const host = $v('#vpainel-' + i);
-    V.paineis[i] = new Painel(host, d, aoMudar);
+    const pag = i === 0 && V.pagina && d.id === V.paginaDe ? V.pagina : 0;
+    V.paineis[i] = new Painel(host, d, aoMudar, pag);
     if (V.comp) V.paineis[i].rotulo(rotRev(d) + ' · ' + soData(d.data));
   }
 
@@ -333,7 +342,8 @@ const VP_VISOR = (() => {
     if (V) fechar(true);
     if (!window.pdfjsLib) { toast('Visualizador indisponível. Abrindo no OneDrive.'); window.open(d.webUrl, '_blank', 'noopener'); return; }
     const el = montar();
-    V = { el, d, comp: null, paineis: [], info: false, cheia: false, sinc: true, historico: false };
+    V = { el, d, comp: null, paineis: [], info: false, cheia: false, sinc: true, historico: false,
+      pagina: op && op.pagina ? +op.pagina : 0, paginaDe: d.id, rotulo: (op && op.rotulo) || '' };
     try {   // vindo da prévia, o visor ocupa o lugar dela no histórico
       if (op && op.substituir && history.state && history.state.vpPrev) history.replaceState({ vpVisor: 1 }, '');
       else history.pushState({ vpVisor: 1 }, '');
@@ -391,5 +401,6 @@ const VP_VISOR = (() => {
 
   function configurar(c) { CFG = Object.assign(CFG, c || {}); }
 
-  return { abrir, fechar, aberto: () => !!V, tamanhoCache, limparCache, configurar };
+  // bytes do PDF (cache do aparelho ou download), usados também na leitura do caderno de esquadrias
+  return { abrir, fechar, aberto: () => !!V, tamanhoCache, limparCache, configurar, bytes: bytesDo };
 })();

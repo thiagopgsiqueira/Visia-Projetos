@@ -8,6 +8,7 @@
     ARQ:        { nome: 'Arquitetônico (3D)',  ordem: 1 },
     HID:        { nome: 'Hidrossanitário',     ordem: 2 },
     ELE:        { nome: 'Elétrico',            ordem: 3 },
+    ESQ:        { nome: 'Esquadrias (caderno)', ordem: 3.5 },
     PAINEL_CAD: { nome: 'Painel CAD (parede)', ordem: 4 },
     PAINEL_V:   { nome: 'Painel V',            ordem: 5 },
     PISO_INF:   { nome: 'Piso inferior',       ordem: 6 },
@@ -91,6 +92,7 @@
     const s = segs.map(x => norm(x));
     const d = (s[0] || '').slice(0, 3);
     const tem = t => s.some(x => x.includes(t));
+    if (/^BOOK DE ESQUADRIA/.test(s[0] || '')) return 'ESQ';         // caderno de esquadrias (pasta extra do config)
     if (d === 'ARQ') return 'ARQ';
     if (d === 'ELE') return 'ELE';
     if (d === 'HID') return 'HID';

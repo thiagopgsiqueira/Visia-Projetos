@@ -134,6 +134,11 @@ main{width:100%;max-width:1240px;margin:0 auto;padding:18px 22px 60px}
 .hcard b{display:block;font-size:19px;font-weight:800}
 .hcard small{display:block;font-size:12px;color:var(--suave)}
 .selo.entra{background:#1B8A5A}.selo.sai{background:#B4541F}
+.selo.linha{background:#E3EAF3;color:#3E5675;font-weight:700;letter-spacing:0}
+.hcard.sai{border-color:#B4541F;background:#FDF3EC}
+.linha-lnk{display:inline-block;margin-top:10px;font-size:13px;font-weight:600;text-decoration:none}
+.selo-hoje.entra{background:#1B8A5A}.selo-hoje.sai{background:#B4541F}
+.selo-linha{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:#3E5675;background:#E3EAF3;border-radius:6px;padding:3px 8px}
 .hcard.hmais{display:none}
 /* celular e tablet: uma faixa só, que rola de lado, com os 6 primeiros e o botão "+N ver todos" */
 @media(max-width:1079px){
@@ -184,6 +189,7 @@ main{width:100%;max-width:1240px;margin:0 auto;padding:18px 22px 60px}
 .mcard{display:flex;flex-direction:column;gap:5px;background:#fff;border:1px solid var(--borda);border-radius:12px;padding:11px 12px;text-decoration:none;color:var(--texto);min-width:0}
 .mcard:hover{border-color:#AFC3DA}
 .mcard.hoje{background:#F2F8FF;border:2px solid var(--azul);box-shadow:0 4px 14px rgba(24,95,165,.16)}
+.mcard.hoje.sai{border-color:#B4541F;background:#FDF6F0;box-shadow:0 4px 14px rgba(180,84,31,.14)}
 .mc-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:4px}
 .mc-id{min-width:0}
 .mc-cod{display:block;font-size:18px;font-weight:800;line-height:1.15}

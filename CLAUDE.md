@@ -29,8 +29,10 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 - Ordem das pranchas no módulo: Arquitetônico (3D), Hidrossanitário, Elétrico, depois o resto (`TIPOS[].ordem`).
 - Tela do módulo: pranchas do módulo, documentos do raio, e por último os componentes (fechados; abrem
   sozinhos quando o módulo foi aberto pela leitura de uma peça).
-- "Em execução hoje": módulo com `data_entrada ≤ hoje ≤ data_saida` no `abastecimento` (sem saída: só no
-  dia da entrada), hoje no fuso do aparelho. Fica destacado (e primeiro) nos cartões e num bloco na Visão geral.
+- Cronograma (`abastecimento`): "na linha" = `data_entrada ≤ hoje ≤ data_saida` (sem saída: só no dia da
+  entrada), hoje no fuso do aparelho. DESTAQUE só para quem ENTRA hoje (selo verde) ou SAI hoje (selo laranja):
+  primeiro nos cartões e no bloco "Hoje na produção" da Visão geral. Os outros da linha levam só o selo discreto
+  "na linha até dd/mm" e um link "N módulos na linha" (decisão do Thiago em 09/12/2026: 24 destacados era ruído).
 - Só dados reais na tela: números da Visão geral, "Atualizações recentes" (data do arquivo no OneDrive) e
   histórico de revisões saem do OneDrive e do cadastro. Nada inventado.
 - Navegação: menu lateral no PC (recolhível, guardado em `vp_menu_curto`), menu estreito que abre por cima no

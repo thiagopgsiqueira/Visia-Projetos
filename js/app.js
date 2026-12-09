@@ -15,7 +15,7 @@
     fd: Object.assign({ raio: '', escopo: '', cat: '', rev: 'atuais', ordem: 'data', q: '' }, LS.ler('vp_fd', {})),   // Documentos
     fmod: { q: '', cat: '', rev: 'atuais' }, fmodCod: '',                                                 // dentro do módulo
     menuCurto: !!LS.ler('vp_menu_curto', false),
-    _im: new Map(), _hoje: new Map()
+    _im: new Map(), _hoje: new Map(), _linha: new Map()
   };
   const GUARDA = { fm: 'vp_fm', fd: 'vp_fd' };
   const $ = s => document.querySelector(s);
@@ -75,7 +75,7 @@
     const set = new Set();
     if (S.cat) S.cat.modulos.forEach((_, k) => set.add(k));
     if (S.prod) S.prod.porModulo.forEach((_, k) => set.add(k));
-    S._hoje.forEach((_, k) => set.add(k));
+    S._linha.forEach((_, k) => set.add(k));
     return [...set].sort(ordemMod);
   }
   function infoModulo(cod) {
@@ -105,8 +105,11 @@
     return { modulo, idProduto, pr };
   }
   const ultimasPrimeiro = docs => docs.slice().sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev));
-  // módulos em execução hoje, pelo cronograma do app de produção (entrada ≤ hoje ≤ saída)
-  const modsHoje = () => VP_PROD.emExecucao(S.prodBruto && S.prodBruto.cron);
+  // cronograma do app de produção: "na linha" = entrada ≤ hoje ≤ saída; destaque só para quem ENTRA ou SAI hoje
+  const modsLinha = () => VP_PROD.emExecucao(S.prodBruto && S.prodBruto.cron);
+  const soDestaque = linha => new Map([...linha].filter(([, x]) => x.entraHoje || x.saiHoje));
+  const seloHoje = x => x.entraHoje ? '<span class="selo entra">ENTRA HOJE</span>' : x.saiHoje ? '<span class="selo sai">SAI HOJE</span>' : '';
+  const seloLinha = x => `<span class="selo linha">na linha até ${esc(x.ateTxt)}</span>`;
   const raiosOrdenados = () => S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
   const ondeDoc = d => d.modulos.length ? d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
   const soData = dataCurta;
@@ -206,12 +209,12 @@
         <div class="pecas-pr">${botoes || (S.cat ? '<span class="sub">sem prancha ligada</span>' : '')}</div></div></div>`;
   }
 
-  // cartão de módulo: código, selo HOJE, estrela, nº de pranchas e peças, se tem ARQ/HID/ELE
+  // cartão de módulo: código, selo (entra/sai hoje em destaque; na linha discreto), estrela, pranchas, peças, ARQ/HID/ELE
   function cartaoMod(i) {
-    const h = S._hoje.get(i.codigo), fav = S.favs.has(i.codigo);
+    const h = S._hoje.get(i.codigo), l = S._linha.get(i.codigo), fav = S.favs.has(i.codigo);
     const disp = ['ARQ', 'HID', 'ELE'].map(t => i.tem.has(t) ? `<span class="dp ok">${t}</span>` : `<span class="dp falta">sem ${t}</span>`).join('');
-    return `<a class="mcard${h ? ' hoje' : ''}" href="#/m/${encodeURIComponent(i.codigo)}">
-      <div class="mc-topo"><div class="mc-id">${h ? `<span class="selo">HOJE · até ${esc(h.ateTxt)}</span>` : ''}<b class="mc-cod">${esc(i.codigo)}</b></div>
+    return `<a class="mcard${h ? ' hoje' + (h.saiHoje && !h.entraHoje ? ' sai' : '') : ''}" href="#/m/${encodeURIComponent(i.codigo)}">
+      <div class="mc-topo"><div class="mc-id">${h ? seloHoje(h) : l ? seloLinha(l) : ''}<b class="mc-cod">${esc(i.codigo)}</b></div>
         <button class="estrela${fav ? ' on' : ''}" data-fav="${esc(i.codigo)}" aria-label="${fav ? 'Tirar dos favoritos' : 'Marcar como favorito'}" aria-pressed="${fav}">★</button></div>
       <div class="mc-sub">${i.ultimas.length} prancha${i.ultimas.length === 1 ? '' : 's'} · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}</div>
       ${S.cat ? `<div class="mc-disp">${disp}</div>` : ''}</a>`;
@@ -271,14 +274,14 @@
     h += `<div class="kpis">${kpi(S.cat ? S.cat.raios.size : null, 'Raios<span class="sem-cel"> no projeto</span>', '#/projetos')}${kpi(S.cat || S.prod ? mods.length : null, 'Módulos', '#/modulos')}
       ${kpi(S.cat ? S.cat.docs.filter(d => d.ultima).length : null, 'Pranchas<span class="sem-cel"> (revisão atual)</span>', '#/docs')}${kpi(S.prod ? S.prod.total : null, 'Peças<span class="sem-cel"> cadastradas</span>', '#/modulos')}</div>`;
     if (S.prodBruto && Array.isArray(S.prodBruto.cron)) {
-      // primeiro o que entra hoje, depois o que sai antes; no celular e no tablet só os 6 primeiros, numa faixa
-      const lista = [...H.keys()].sort((a, b) => { const x = H.get(a), y = H.get(b); return (y.entraHoje - x.entraHoje) || (x.ate - y.ate) || ordemMod(a, b); });
-      const MAX_CEL = 6;
-      const selo = x => x.entraHoje ? '<span class="selo entra">ENTRA HOJE</span>' : x.saiHoje ? '<span class="selo sai">SAI HOJE</span>' : `<span class="selo"><span class="sel-h">HOJE · </span>até ${esc(x.ateTxt)}</span>`;
-      h += `<section class="bloco bloco-hoje"><div class="bl-cab"><h2>Em execução hoje <span class="n">${lista.length ? lista.length + ' módulo(s) · ' : ''}cronograma da produção</span></h2>${lista.length ? '<a class="lnk" href="#/modulos?sit=hoje">Ver todos</a>' : ''}</div>
-        ${lista.length ? `<div class="hoje-faixa">${lista.map((c, n) => { const i = infoModulo(c), x = H.get(c); return `<a class="hcard${n >= MAX_CEL ? ' extra' : ''}" href="#/m/${encodeURIComponent(c)}">${selo(x)}<b>${esc(c)}</b><small>${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças'}</small></a>`; }).join('')}
-          ${lista.length > MAX_CEL ? `<a class="hcard hmais" href="#/modulos?sit=hoje"><b>+${lista.length - MAX_CEL}</b><small>ver todos</small></a>` : ''}</div>`
-          : '<div class="vazio">Nenhum módulo em execução hoje no cronograma.</div>'}</section>`;
+      // só quem entra ou sai da linha hoje; o resto da linha fica num link discreto
+      const lista = [...H.keys()].sort((a, b) => { const x = H.get(a), y = H.get(b); return (y.entraHoje - x.entraHoje) || ordemMod(a, b); });
+      const nLinha = S._linha.size, MAX_CEL = 6;
+      const nEntra = lista.filter(c => H.get(c).entraHoje).length, nSai = lista.length - nEntra;
+      h += `<section class="bloco bloco-hoje"><div class="bl-cab"><h2>Hoje na produção <span class="n">${lista.length ? [nEntra ? nEntra + ' entra(m)' : '', nSai ? nSai + ' sai(em)' : ''].filter(Boolean).join(' · ') : 'nenhum módulo entra ou sai hoje'}</span></h2></div>
+        ${lista.length ? `<div class="hoje-faixa">${lista.map((c, n) => { const i = infoModulo(c), x = H.get(c); return `<a class="hcard${x.saiHoje && !x.entraHoje ? ' sai' : ''}${n >= MAX_CEL ? ' extra' : ''}" href="#/m/${encodeURIComponent(c)}">${seloHoje(x)}<b>${esc(c)}</b><small>${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças'}</small></a>`; }).join('')}
+          ${lista.length > MAX_CEL ? `<a class="hcard hmais" href="#/modulos?sit=hoje"><b>+${lista.length - MAX_CEL}</b><small>ver todos</small></a>` : ''}</div>` : ''}
+        ${nLinha ? `<a class="linha-lnk" href="#/modulos?sit=linha">${nLinha} módulo(s) na linha de produção agora · ver lista</a>` : ''}</section>`;
     }
     const rec = S.cat ? S.recentes.map(doc).filter(Boolean).slice(0, 6) : [];
     h += `<div class="duas">
@@ -317,10 +320,10 @@
     h += `<div class="grade-raios">${raiosOrdenados().map(r => {
       const ms = mods.filter(c => infoModulo(c).raio === r.raio);
       const nd = S.cat.docs.filter(d => d.ultima && d.raio === r.raio).length;
-      const nh = ms.filter(c => H.has(c)).length;
+      const nh = ms.filter(c => S._linha.has(c)).length;
       const nr = r.docs.map(doc).filter(d => d && d.ultima).length;
       return `<section class="bloco rcard"><h2>Raio ${esc(r.raio)} · ${esc(r.nome)}</h2>
-        <div class="rc-num"><span><b>${ms.length}</b> módulos</span><span><b>${nd}</b> pranchas</span><span><b class="az">${nh}</b> hoje</span></div>
+        <div class="rc-num"><span><b>${ms.length}</b> módulos</span><span><b>${nd}</b> pranchas</span><span><b class="az">${nh}</b> na linha</span></div>
         <div class="btns"><a class="btn" href="#/modulos?raio=${encodeURIComponent(r.raio)}">Ver módulos</a>
           <a class="btn sec" href="#/docs?raio=${encodeURIComponent(r.raio)}&escopo=raio">Documentos do raio (${nr})</a></div></section>`;
     }).join('')}</div>`;
@@ -331,18 +334,19 @@
 
   function telaModulos() {
     const f = S.fm, H = S._hoje;
-    let h = cab('Módulos', `${esc(C.OBRA)} · em execução hoje ficam destacados e primeiro`) + avisos();
+    let h = cab('Módulos', `${esc(C.OBRA)} · quem entra ou sai da linha hoje fica destacado e primeiro`) + avisos();
     const raios = raiosOrdenados();
     h += `<div class="filtros f4">
       ${filtro('fm.raio', 'Raio', [['', 'Todos os raios'], ...raios.map(r => [r.raio, `Raio ${r.raio} · ${r.nome}`])], f.raio)}
       ${filtro('fm.doc', 'Documento', [['', 'Todos'], ['ARQ', 'Com arquitetônico (3D)'], ['HID', 'Com hidrossanitário'], ['ELE', 'Com elétrico'], ['falta', 'Faltando ARQ, HID ou ELE']], f.doc)}
-      ${filtro('fm.sit', 'Situação', [['', 'Todos'], ['hoje', 'Em execução hoje'], ['fav', 'Favoritos'], ['compecas', 'Com peças cadastradas'], ['sempecas', 'Sem peças cadastradas']], f.sit)}
+      ${filtro('fm.sit', 'Situação', [['', 'Todos'], ['hoje', 'Entra ou sai hoje'], ['linha', 'Na linha de produção'], ['fav', 'Favoritos'], ['compecas', 'Com peças cadastradas'], ['sempecas', 'Sem peças cadastradas']], f.sit)}
       ${filtro('fm.ordem', 'Ordenar', [['codigo', 'Código'], ['pranchas', 'Mais pranchas'], ['recente', 'Atualizado por último']], f.ordem)}</div>`;
     const lista = modulosConhecidos().map(infoModulo).filter(i => {
       if (f.raio && i.raio !== f.raio) return false;
       if (f.doc === 'falta' && ['ARQ', 'HID', 'ELE'].every(t => i.tem.has(t))) return false;
       if (['ARQ', 'HID', 'ELE'].includes(f.doc) && !i.tem.has(f.doc)) return false;
       if (f.sit === 'hoje' && !H.has(i.codigo)) return false;
+      if (f.sit === 'linha' && !S._linha.has(i.codigo)) return false;
       if (f.sit === 'fav' && !S.favs.has(i.codigo)) return false;
       if (f.sit === 'sempecas' && i.nPecas) return false;
       if (f.sit === 'compecas' && !i.nPecas) return false;
@@ -354,8 +358,8 @@
       recente: (a, b) => String(b.ultimaData).localeCompare(String(a.ultimaData)) || ordemMod(a.codigo, b.codigo)
     }[f.ordem] || ((a, b) => ordemMod(a.codigo, b.codigo));
     const ordenar = l => l.sort((a, b) => (H.has(b.codigo) - H.has(a.codigo)) || ord(a, b));
-    const nHoje = lista.filter(i => H.has(i.codigo)).length;
-    h += `<div class="resumo">${lista.length} módulo(s)${nHoje ? ` · <b>${nHoje} em execução hoje</b>` : ''}${S.cat ? '' : ' · lista do OneDrive não carregada'}</div>`;
+    const nHoje = lista.filter(i => H.has(i.codigo)).length, nLin = lista.filter(i => S._linha.has(i.codigo)).length;
+    h += `<div class="resumo">${lista.length} módulo(s)${nHoje ? ` · <b>${nHoje} entra(m) ou sai(em) hoje</b>` : ''}${nLin ? ` · ${nLin} na linha` : ''}${S.cat ? '' : ' · lista do OneDrive não carregada'}</div>`;
     if (!lista.length) return h + '<div class="bloco"><div class="vazio">Nenhum módulo com esses filtros.</div></div>';
     if (!f.raio && f.ordem === 'codigo') {
       const grupos = new Map();
@@ -438,11 +442,12 @@
   function telaModulo(cod, realcePeca) {
     cod = P.normModulo(cod) || cod;
     if (S.fmodCod !== cod) { S.fmod = { q: '', cat: '', rev: 'atuais' }; S.fmodCod = cod; }
-    const i = infoModulo(cod), hj = S._hoje.get(cod), fav = S.favs.has(cod), f = S.fmod;
+    const i = infoModulo(cod), hj = S._hoje.get(cod), ln = S._linha.get(cod), fav = S.favs.has(cod), f = S.fmod;
     const irmaos = i.m ? [...i.m.irmaos].sort(ordemMod) : [];
     let h = cab(esc(cod), `${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') + ' · ' : ''}${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}`, {
       voltar: true,
-      selo: hj ? `<span class="selo-hoje">Em execução hoje · até ${esc(hj.ateTxt)}</span>` : '',
+      selo: hj ? `<span class="selo-hoje${hj.entraHoje ? ' entra' : ' sai'}">${hj.entraHoje ? 'Entra na linha hoje' : 'Sai da linha hoje'}${hj.entraHoje && !hj.saiHoje ? ' · até ' + esc(hj.ateTxt) : ''}</span>`
+        : ln ? `<span class="selo-linha">Na linha de produção · até ${esc(ln.ateTxt)}</span>` : '',
       acoes: `<button class="btn sec bfav${fav ? ' on' : ''}" data-fav="${esc(cod)}" aria-pressed="${fav}">★<span class="sem-cel"> Favorito</span></button>
         <a class="btn sec" href="#/etiquetas?m=${encodeURIComponent(cod)}">${ic('etiqueta', 18)}<span class="sem-cel"> Etiqueta</span></a>`
     });
@@ -650,7 +655,7 @@
       return g;
     }
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k)).slice(0, 5);
-    if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? ' · HOJE' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? (S._hoje.get(c).entraHoje ? ' · ENTRA HOJE' : ' · SAI HOJE') : S._linha.has(c) ? ' · na linha' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
     if (S.prod) {
       const pecas = [], op = S.prod.porSerial.get(String(q).trim().toUpperCase());
       if (op) pecas.push(op);
@@ -717,7 +722,7 @@
     const { partes, params } = rota();
     const tela = partes[0] || 'inicio';
     if (telaAtual === 'ler' && tela !== 'ler') VP_LEITOR.parar();
-    S._im = new Map(); S._hoje = modsHoje();
+    S._im = new Map(); S._linha = modsLinha(); S._hoje = soDestaque(S._linha);
     const busca = $('#q');
     if (busca && document.activeElement !== busca) busca.value = tela === 'busca' ? (params.get('q') || '') : '';
     if (tela === 'ler' && telaAtual === 'ler' && $('#reader')) { renderStatus(); return; }   // não reinicia a câmera

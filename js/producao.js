@@ -1,4 +1,4 @@
-/* producao.js — peças e produtos do cadastro do app de produção (Apps Script), só leitura.
+/* producao.js — peças, produtos e cronograma (abastecimento) do app de produção (Apps Script), só leitura.
    Mesmo caminho do app de produção: JSONP primeiro, fetch de reserva. Sem proxy de terceiros. */
 const VP_PROD = (() => {
   const C = window.VP_CONFIG;
@@ -62,14 +62,45 @@ const VP_PROD = (() => {
     return { porId, porSerial, porModulo, produtoDaPeca, total: porId.size };
   }
 
+  // cronograma (mesma fonte do Gantt do app de produção): guarda só módulo, entrada e saída
+  const dia = s => {
+    let m = String(s || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return Date.UTC(+m[3], +m[2] - 1, +m[1]) / 864e5;
+    m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5 : null;
+  };
+  function reduzirCronograma(lista) {
+    if (!Array.isArray(lista)) return null;
+    return lista.map(x => ({ p: String(x.id_produto || ''), e: dia(x.data_entrada), s: dia(x.data_saida) }))
+      .filter(x => x.p && x.e != null);
+  }
+  const hojeLocal = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
+  const fmtDia = n => { const x = new Date(n * 864e5); return String(x.getUTCDate()).padStart(2, '0') + '/' + String(x.getUTCMonth() + 1).padStart(2, '0'); };
+  // módulos com entrada ≤ hoje ≤ saída (sem saída: só no dia da entrada). Devolve módulo → { ate, produtos }
+  function emExecucao(cron) {
+    const out = new Map(); if (!Array.isArray(cron)) return out;
+    const h = hojeLocal();
+    cron.forEach(x => {
+      const fim = x.s != null ? x.s : x.e;
+      if (x.e > h || fim < h) return;
+      const mod = VP_PARSER.normModulo(x.p); if (!mod) return;
+      const o = out.get(mod) || { ate: fim, produtos: [] };
+      o.ate = Math.max(o.ate, fim); o.produtos.push(x.p); out.set(mod, o);
+    });
+    out.forEach(o => { o.ateTxt = fmtDia(o.ate); });
+    return out;
+  }
+
   async function carregar() {
-    const [produtos, pecas] = await Promise.all([api('action=produtos'), api('action=listar_pecas')]);
+    const [produtos, pecas, abast] = await Promise.all([api('action=produtos'), api('action=listar_pecas'), api('action=abastecimento')]);
     if (!Array.isArray(pecas)) throw new Error('O cadastro de peças não respondeu.');
-    const dados = { produtos: Array.isArray(produtos) ? produtos : [], pecas, em: new Date().toISOString() };
+    const anterior = LS.ler(K) || {};
+    const cron = reduzirCronograma(abast);
+    const dados = { produtos: Array.isArray(produtos) ? produtos : [], pecas, cron: cron || anterior.cron || null, em: new Date().toISOString() };
     LS.gravar(K, dados);
     return dados;
   }
   const doCache = () => LS.ler(K);
 
-  return { carregar, doCache, indexar };
+  return { carregar, doCache, indexar, emExecucao };
 })();

@@ -87,7 +87,14 @@ main{max-width:1100px;margin:0 auto;padding:12px 12px 90px}
 .prev-cab .tx{flex:1;min-width:0}.prev-cab .nm{font-weight:700;word-break:break-word}
 .prev-cab .sub{font-size:12px;color:var(--suave)}
 .prev-img{flex:1;min-height:200px;background:#F3F4F6;display:flex;align-items:center;justify-content:center;overflow:auto;margin:0 14px;border-radius:10px}
-.prev-img img{max-width:100%;max-height:60vh;display:block;touch-action:pinch-zoom}
+.prev-img{touch-action:pan-x pan-y;overscroll-behavior:contain}
+.prev-img img{max-width:100%;max-height:60vh;display:block;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.prev-img.zoom{display:block}
+.prev-img.zoom img{max-width:none;max-height:none;margin:0}
+.prev-zbar{display:flex;align-items:center;gap:8px;padding:8px 14px 0}
+.prev-zbar[hidden]{display:none}
+.prev-zbar #pz-txt{min-width:48px;text-align:center;font-weight:600;font-size:14px}
+.prev-zbar .dica{font-size:12px;color:var(--suave);margin-left:auto}
 .prev-img .msg{color:var(--suave);font-size:13px;padding:30px;text-align:center}
 .prev-pe{display:flex;gap:8px;padding:12px 14px}
 .prev-pe .btn{flex:1}
@@ -118,3 +125,44 @@ ol.passos{padding-left:20px;margin:6px 0}ol.passos li{margin:6px 0}
 .duas{margin-bottom:12px}
 @media(max-width:640px){.cab h1{font-size:18px}.item .nm{font-size:13.5px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+
+/* visor de PDF dentro do app */
+body.com-visor{overflow:hidden}
+.visor{position:fixed;inset:0;z-index:150;background:#525659;display:flex;flex-direction:column}
+.visor-topo{display:flex;align-items:center;gap:6px;background:var(--marinho);color:#fff;padding:8px 8px;padding-top:max(8px,env(safe-area-inset-top))}
+.vbtn{flex:none;min-width:40px;height:40px;border:0;border-radius:10px;background:rgba(255,255,255,.12);color:#fff;font-size:20px;cursor:pointer;padding:0 8px}
+.vbtn.vtxt{font-size:12px;font-weight:600}
+.vbtn:active{background:rgba(255,255,255,.3)}
+.vtit{flex:1;min-width:0}
+.vtit .nm{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vtit .sub{font-size:11px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.visor-corpo{flex:1;overflow:auto;position:relative;touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.visor-corpo.arrastando{cursor:grabbing}
+.visor-pags{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:8px;width:max-content;min-width:100%}
+.vpag{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4);flex:none}
+.vpag canvas{width:100%;height:100%;display:block}
+.visor-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;font-size:14px;text-align:center;padding:20px}
+.visor-pe{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(15,22,38,.75);color:#fff;font-size:12px;padding:5px 10px;border-radius:999px;pointer-events:none}
+.visor-pe:empty{display:none}
+@media(max-width:480px){.vbtn[data-vzoom="-"],.vbtn[data-vzoom="+"]{display:none}}
+
+/* filtros em lista com seta (um embaixo do outro no celular) */
+.filtros{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 10px;margin-bottom:6px}
+.filtros .campo{margin:4px 0 8px}
+.campo select{width:100%;border:1px solid var(--borda);border-radius:10px;padding:11px 36px 11px 12px;font-size:15px;color:var(--texto);
+  appearance:none;-webkit-appearance:none;cursor:pointer;
+  background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%231A2540' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center}
+
+/* módulos em execução hoje (cronograma da produção) */
+.mod.hoje{position:relative;border:2px solid var(--azul);background:#EAF2FB;color:var(--marinho);box-shadow:0 2px 8px rgba(24,95,165,.18)}
+.mod .selo{display:block;font-size:9px;font-weight:800;letter-spacing:.6px;color:#fff;background:var(--azul);border-radius:4px;padding:1px 4px;margin:-2px auto 3px;width:max-content}
+.bloco-hoje{border:1px solid #BCD3EC;background:#F5F9FE}
+.selo-hoje{display:inline-block;margin-top:4px;font-size:11px;font-weight:800;color:#fff;background:var(--azul);border-radius:6px;padding:3px 8px}
+
+/* componentes do módulo: no fim, abre e fecha */
+details.comp>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
+details.comp>summary::-webkit-details-marker{display:none}
+details.comp>summary h2{margin:0}
+details.comp>summary::after{content:'Mostrar';font-size:13px;font-weight:600;color:var(--azul);flex:none;margin-left:10px}
+details.comp[open]>summary::after{content:'Esconder'}
+details.comp[open]>summary{margin-bottom:8px}

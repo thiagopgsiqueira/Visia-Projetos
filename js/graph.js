@@ -107,12 +107,47 @@ const VP_GRAPH = (() => {
     return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos, em: new Date().toISOString() };
   }
 
-  // miniatura grande (URL temporária, não é guardada)
+  // miniatura da pré-visualização (URL temporária, não é guardada). Pede 1600 px para o zoom ficar legível;
+  // se o OneDrive não aceitar o tamanho sob medida, volta para a "large" padrão (~800 px).
   async function miniatura(id) {
-    const j = await g('/me/drive/items/' + encodeURIComponent(id) + '/thumbnails');
+    const base = '/me/drive/items/' + encodeURIComponent(id) + '/thumbnails';
+    try {
+      const j = await g(base + '?select=c1600x1600');
+      const t = (j.value || [])[0] || {};
+      if (t.c1600x1600 && t.c1600x1600.url) return t.c1600x1600.url;
+    } catch (e) { if (e instanceof ErroLogin) throw e; }
+    const j = await g(base);
     const t = (j.value || [])[0] || {};
     return (t.large || t.medium || t.small || {}).url || null;
   }
 
-  return { listarTudo, miniatura, ErroLogin };
+  // baixa o PDF para o visualizador do app: link temporário pré-autenticado do OneDrive (aceita CORS);
+  // reserva: /content com o token. progresso(fração 0–1)
+  async function baixarArquivo(id, progresso) {
+    const item = await g('/me/drive/items/' + encodeURIComponent(id));
+    const total = item.size || 0;
+    let r = null;
+    const url = item['@microsoft.graph.downloadUrl'];
+    if (url) { try { r = await fetch(url); } catch (_) { r = null; } }
+    if (!r || !r.ok) {
+      const tk = await VP_AUTH.token();
+      if (!tk) throw new ErroLogin('login');
+      r = await fetch(BASE + '/me/drive/items/' + encodeURIComponent(id) + '/content', { headers: { Authorization: 'Bearer ' + tk } });
+    }
+    if (!r.ok) throw new Error('download HTTP ' + r.status);
+    if (!r.body || !r.body.getReader || !total) return r.arrayBuffer();
+    const leitor = r.body.getReader(), partes = [];
+    let recebido = 0;
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      partes.push(value); recebido += value.length;
+      progresso && progresso(Math.min(1, recebido / total));
+    }
+    const buf = new Uint8Array(recebido); let pos = 0;
+    partes.forEach(p => { buf.set(p, pos); pos += p.length; });
+    return buf.buffer;
+  }
+
+  return { listarTudo, miniatura, baixarArquivo, ErroLogin };
 })();

@@ -54,5 +54,9 @@ ok(P.pranchasDaPeca(cat, 'E-A01-MI04-MI-1-05-P1', 'MI-1-05 - P1', 'MI-1-05').doc
 ok(P.pranchasDaPeca(cat, 'EST-PISO-P-MI-1-05-P1', 'MI-1-05 - P1', 'MI-1-05').docs[0].tipo === 'PISO_INF', 'estrutura de piso acha o piso inferior');
 ok(P.normModulo('cl - 1 - 10') === 'CL-1-10', 'normaliza código de módulo digitado');
 
+// ordem na tela do módulo: Arquitetônico (3D), Hidrossanitário, Elétrico e só depois o resto
+const ordem = Object.keys(P.TIPOS).sort((a, b) => P.TIPOS[a].ordem - P.TIPOS[b].ordem);
+ok(ordem.slice(0, 3).join() === 'ARQ,HID,ELE', 'ARQ, HID e ELE são os três primeiros');
+
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntodos os testes passaram');
 process.exit(falhas ? 1 : 0);

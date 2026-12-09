@@ -1,16 +1,17 @@
 # AGENTS.md — Visia-Projetos
 
 Localizador dos projetos (PDFs) da obra 260 Santa Catarina guardados no OneDrive do Thiago.
-O app não guarda nenhum projeto: ele lê a pasta do OneDrive com o login Microsoft do próprio Thiago,
-encontra o arquivo e devolve o botão para abrir no OneDrive. Peças e componentes de cada módulo vêm
-do cadastro do app de produção Visia (Apps Script), só leitura.
+O app não guarda nenhum projeto no repositório: ele lê a pasta do OneDrive com o login Microsoft do próprio
+Thiago, encontra o arquivo e abre o PDF dentro do próprio app (visualizador PDF.js). Peças, componentes e o
+cronograma de cada módulo vêm do app de produção Visia (Apps Script), só leitura.
 
 ## 1. Stack
 
 - HTML + CSS + JavaScript puro, sem build, sem framework. Abre direto do GitHub Pages.
 - Login: OAuth 2.0 código + PKCE, contas pessoais Microsoft (`/consumers`), escopo `Files.Read offline_access`.
 - Dados do OneDrive: Microsoft Graph v1.0 (`/me/drive`), lidos no navegador do Thiago.
-- Peças: Apps Script do app de produção, ações `produtos` e `listar_pecas` por JSONP (só leitura).
+- Peças e cronograma: Apps Script do app de produção, ações `produtos`, `listar_pecas` e `abastecimento` por JSONP (só leitura).
+- Visualizador de PDF: PDF.js 3.11.174, build legado (vendor/pdfjs, Apache-2.0), em `js/visor.js`.
 - Leitor: html5-qrcode 2.3.8 (vendor/), Code 128 + Code 39 + QR, mesmo ajuste do leitor do app de produção.
 - QR: qrcode-generator 1.4.4 (vendor/). Code 39: implementação própria em `js/etiquetas.js`.
 - PWA: `manifest.json` + `sw.js` (rede primeiro; nunca guarda chamadas ao Graph, ao login nem ao Apps Script).
@@ -24,14 +25,21 @@ do cadastro do app de produção Visia (Apps Script), só leitura.
 - Pastas ignoradas: `_SINCRONIZACAO`, `Claude outputs`, `_OBSOLETOS`, qualquer pasta que comece com `_`.
 - Classificação só pelo nome do arquivo e das pastas (`js/parser.js`). Nada de status do Autodoc.
 - Revisão: a maior revisão do mesmo código é a ÚLTIMA; as outras aparecem em cinza, abaixo.
+- Ordem das pranchas no módulo: Arquitetônico (3D), Hidrossanitário, Elétrico, depois o resto (`TIPOS[].ordem`).
+- Tela do módulo: pranchas do módulo, documentos do raio, e por último os componentes (fechados; abrem
+  sozinhos quando o módulo foi aberto pela leitura de uma peça).
+- "Em execução hoje": módulo com `data_entrada ≤ hoje ≤ data_saida` no `abastecimento` (sem saída: só no
+  dia da entrada), hoje no fuso do aparelho. Fica destacado na grade e num bloco no topo do início.
   Empate de revisão (ex.: `_00` e `_R00`): vence o arquivo modificado por último.
 - Uma prancha pode valer para vários módulos: pasta "MI-1-02 - MI-1-34", piso "MI-1-05-06-07-08…".
 - Documento sem módulo no nome fica em "do raio" (dentro de cada módulo do raio) ou em "Geral".
 - Componentes do módulo = peças do cadastro (`produtos[].pecas` → `listar_pecas`). Um módulo pode ter
   mais de um produto (ex.: `CI-2-08 - P1`): todos entram.
 - Tokens ficam no `localStorage` do aparelho. Todo texto vindo de fora passa por `esc()` antes do HTML.
-- Abrir arquivo = `webUrl` devolvido pelo Graph (link de dono, abre só logado na conta do Thiago).
-  Nunca criar link de compartilhamento.
+- Abrir arquivo = visualizador do app (`VP_VISOR.abrir`). O PDF é baixado pelo Graph com o login do Thiago
+  (`@microsoft.graph.downloadUrl` temporário; reserva `/content` com o token) e uma cópia fica só no Cache
+  Storage do aparelho (`vp-pdfs`), apagável em Configurações. Nunca no repositório.
+- O botão "OneDrive" usa o `webUrl` do Graph (link de dono). Nunca criar link de compartilhamento.
 
 ## 3. O que NÃO fazer
 
@@ -65,11 +73,15 @@ do cadastro do app de produção Visia (Apps Script), só leitura.
 ### Graph
 - `GET /me/drive/root:/{PASTA}` → id da pasta (reserva: `PASTA_ID` do config).
 - `GET /me/drive/items/{id}/delta` (paginado) → árvore inteira; reserva: `children` recursivo.
-- `GET /me/drive/items/{id}/thumbnails` → miniatura da pré-visualização (URL temporária, não é guardada).
+- `GET /me/drive/items/{id}/thumbnails?select=c1600x1600` → miniatura da pré-visualização (zoom); se não vier,
+  `GET …/thumbnails` padrão. URL temporária, não é guardada.
+- `GET /me/drive/items/{id}` → `@microsoft.graph.downloadUrl` para o visualizador (reserva: `…/content`).
 
 ### Apps Script do app de produção (só leitura, JSONP com `callback`)
 - `action=produtos` → `[{ id_produto, nome_produto, pecas:[id_peca], data_programada, data_saida }]`
 - `action=listar_pecas` → `[{ id_peca, nome_peca, serial, produto, status, setor, posicao, … }]`
+- `action=abastecimento` → `[{ id_produto, data_entrada, data_saida (dd/mm/aaaa), pecas, … }]`; o app guarda
+  só `{ produto, entrada, saída }`.
 
 ### Etiquetas (100 × 50 mm, Tally Dascom DL-200, 203 dpi)
 - Peça: igual ao app de produção — título `nome_peca | id_peca`, Code 39 do serial, `*S E R I A L*`, `OP: serial`, produto.

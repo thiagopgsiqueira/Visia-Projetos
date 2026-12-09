@@ -6,7 +6,7 @@
     cat: null, odEm: null, raiz: null, odErro: null, carregandoOD: false, progresso: 0,
     prodBruto: null, prod: null, prodErro: null, carregandoProd: false,
     raio: LS.ler('vp_f_raio', ''), tipo: LS.ler('vp_f_tipo', ''), antigas: new Set(), mais: {},
-    loginErro: null, miniaturas: new Map()
+    loginErro: null, miniaturas: new Map(), compAberto: new Set()
   };
   const $ = s => document.querySelector(s);
   const app = () => $('#app');
@@ -81,6 +81,12 @@
     return { modulo, idProduto, pr };
   }
   const ultimasPrimeiro = docs => docs.slice().sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev));
+  // módulos em execução hoje, pelo cronograma do app de produção (entrada ≤ hoje ≤ saída)
+  const modsHoje = () => VP_PROD.emExecucao(S.prodBruto && S.prodBruto.cron);
+  function cartaoMod(i, H) {
+    const h = H && H.get(i.codigo);
+    return `<a class="mod${h ? ' hoje' : ''}" href="#/m/${encodeURIComponent(i.codigo)}"${h ? ` title="Em execução hoje, até ${esc(h.ateTxt)}"` : ''}>${h ? '<span class="selo">HOJE</span>' : ''}${esc(i.codigo)}<small>${i.docs.filter(d => d.ultima).length} pr · ${i.nPecas} pç</small></a>`;
+  }
 
   /* ───────── pedaços de HTML ───────── */
   const SIGLA = { ARQ: 'ARQ', PAINEL_CAD: 'CAD', PAINEL_V: 'V', PISO_INF: 'P.I', PISO_SUP: 'P.S', PISO_TAB: 'TAB', TETO_GRC: 'GRC',
@@ -88,7 +94,7 @@
 
   function itemDoc(d, extraSub) {
     const mods = d.modulos.length ? d.modulos.slice(0, 4).join(', ') + (d.modulos.length > 4 ? ` +${d.modulos.length - 4}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
-    return `<div class="item ${d.ultima ? '' : 'antiga'}" role="link" tabindex="0" data-doc="${esc(d.id)}" data-abrir="${esc(d.webUrl)}">
+    return `<div class="item ${d.ultima ? '' : 'antiga'}" role="link" tabindex="0" data-doc="${esc(d.id)}" data-ver="${esc(d.id)}">
       <div class="ic">${SIGLA[d.tipo] || '·'}</div>
       <div class="tx"><div class="nm">${esc(d.nome)}</div>
         <div class="sub">${esc(T[d.tipo].nome)} · ${esc(mods)}${d.data ? ' · ' + esc(dataHora(d.data).split(' ')[0]) : ''}${extraSub ? ' · ' + extraSub : ''}</div></div>
@@ -126,7 +132,7 @@
     const { pr } = contextoPeca(p);
     const base = P.basePeca(p.id_peca, p.produto);
     const docs = ultimasPrimeiro(pr.docs).filter(d => d.ultima);
-    const botoes = docs.slice(0, 6).map(d => `<span class="mini-pr" role="link" tabindex="0" data-doc="${esc(d.id)}" data-abrir="${esc(d.webUrl)}"><b>${esc(d.revTxt)}</b> ${esc(T[d.tipo].nome)}${pr.como === 'painel' && docs.length > 1 ? ' · ' + esc(d.nome.slice(0, 18)) : ''}</span>`).join('');
+    const botoes = docs.slice(0, 6).map(d => `<span class="mini-pr" role="link" tabindex="0" data-doc="${esc(d.id)}" data-ver="${esc(d.id)}"><b>${esc(d.revTxt)}</b> ${esc(T[d.tipo].nome)}${pr.como === 'painel' && docs.length > 1 ? ' · ' + esc(d.nome.slice(0, 18)) : ''}</span>`).join('');
     return `<div class="item${realce ? ' pressionando' : ''}" id="peca-${esc(P.norm(p.id_peca))}" data-ir="#/p/${encodeURIComponent(p.id_peca)}" data-prevpeca="${esc(p.id_peca)}">
       <div class="ic">${esc(base.slice(0, 3))}</div>
       <div class="tx"><div class="nm">${esc(p.nome_peca || base)}</div>
@@ -161,13 +167,15 @@
     const raios = S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
     const tipos = S.cat ? [...new Set(S.cat.docs.map(d => d.tipo))].sort((a, b) => T[a].ordem - T[b].ordem) : [];
     if (!raios.length) return '';
-    return `<div class="chips" role="group" aria-label="Raio">
-        <button class="chip ${!S.raio ? 'on' : ''}" data-raio="">Todos os raios</button>
-        ${raios.map(r => `<button class="chip ${S.raio === r.raio ? 'on' : ''}" data-raio="${r.raio}">Raio ${r.raio} · ${esc(r.nome)}</button>`).join('')}
-      </div>
-      <div class="chips" role="group" aria-label="Tipo">
-        <button class="chip ${!S.tipo ? 'on' : ''}" data-tipo="">Todos os tipos</button>
-        ${tipos.map(t => `<button class="chip ${S.tipo === t ? 'on' : ''}" data-tipo="${t}">${esc(T[t].nome)}</button>`).join('')}
+    return `<div class="filtros">
+        <label class="campo"><span>Raio</span><select data-fraio aria-label="Raio">
+          <option value="">Todos os raios</option>
+          ${raios.map(r => `<option value="${esc(r.raio)}" ${S.raio === r.raio ? 'selected' : ''}>Raio ${esc(r.raio)} · ${esc(r.nome)}</option>`).join('')}
+        </select></label>
+        <label class="campo"><span>Tipo de prancha</span><select data-ftipo aria-label="Tipo de prancha">
+          <option value="">Todos os tipos</option>
+          ${tipos.map(t => `<option value="${t}" ${S.tipo === t ? 'selected' : ''}>${esc(T[t].nome)}</option>`).join('')}
+        </select></label>
       </div>`;
   }
 
@@ -180,13 +188,17 @@
       return h;
     }
     const mods = modulosConhecidos();
+    const H = modsHoje();
+    const hoje = mods.filter(c => H.has(c) && raioOk(infoModulo(c).raio));
+    if (hoje.length) h += `<div class="bloco bloco-hoje"><h2>Em execução hoje <span class="n">${hoje.length} módulo(s) · cronograma da produção</span></h2>
+        <div class="grade-mod">${hoje.map(c => cartaoMod(infoModulo(c), H)).join('')}</div></div>`;
     const porRaio = new Map();
     mods.forEach(c => { const i = infoModulo(c); const r = i.raio || '—'; if (!raioOk(i.raio)) return; if (!porRaio.has(r)) porRaio.set(r, { nome: i.raioNome, lista: [] }); porRaio.get(r).lista.push(i); });
     [...porRaio.keys()].sort().forEach(r => {
       const g = porRaio.get(r);
       const doRaio = S.cat && S.cat.raios.get(r) ? S.cat.raios.get(r).docs.map(doc) : [];
       h += `<div class="bloco"><h2>${r === '—' ? 'Sem raio identificado' : 'Raio ' + esc(r) + ' · ' + esc(g.nome || '')} <span class="n">${g.lista.length} módulos</span></h2>
-        <div class="grade-mod">${g.lista.map(i => `<a class="mod" href="#/m/${encodeURIComponent(i.codigo)}">${esc(i.codigo)}<small>${i.docs.filter(d => d.ultima).length} pr · ${i.nPecas} pç</small></a>`).join('')}</div>
+        <div class="grade-mod">${g.lista.map(i => cartaoMod(i, H)).join('')}</div>
         ${doRaio.length ? `<h3>Documentos do raio</h3>${listaDocs(doRaio, 'raio:' + r, 6)}` : ''}</div>`;
     });
     if (S.cat && S.cat.geral.length && !S.raio) h += `<div class="bloco"><h2>Geral <span class="n">${S.cat.geral.length}</span></h2>${listaDocs(S.cat.geral.map(doc), 'geral', 10)}</div>`;
@@ -203,7 +215,7 @@
     const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
     if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k) && raioOk(infoModulo(c).raio));
-    if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mod">${mods.slice(0, 60).map(c => { const i = infoModulo(c); return `<a class="mod" href="#/m/${encodeURIComponent(c)}">${esc(c)}<small>${i.docs.filter(d => d.ultima).length} pr · ${i.nPecas} pç</small></a>`; }).join('')}</div></div>`;
+    if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mod">${(H => mods.slice(0, 60).map(c => cartaoMod(infoModulo(c), H)).join(''))(modsHoje())}</div></div>`;
     if (S.prod) {
       const pecas = [...S.prod.porId.values()].filter(p => [p.id_peca, p.nome_peca, p.serial].some(v => chaveBusca(v).includes(k)));
       if (pecas.length) {
@@ -223,8 +235,10 @@
   function telaModulo(cod, realcePeca) {
     cod = P.normModulo(cod) || cod;
     const i = infoModulo(cod);
+    const hj = modsHoje().get(cod);
     let h = `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>Módulo ${esc(cod)}</h1>
-      <div class="sub">${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') : ''}</div></div></div>`;
+      <div class="sub">${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') : ''}</div>
+      ${hj ? `<span class="selo-hoje">Em execução hoje · até ${esc(hj.ateTxt)}</span>` : ''}</div></div>`;
     h += avisos();
     const irmaos = i.m ? [...i.m.irmaos].sort(ordemMod) : [];
     const diverge = i.docs.filter(d => d.pastaDiverge);
@@ -237,24 +251,24 @@
     const pLida = realcePeca && pecaPorId(realcePeca);
     if (pLida) h += `<div class="bloco"><h2>Peça lida</h2><div class="lista">${itemPeca(pLida, true)}</div></div>`;
 
-    // componentes (cadastro) e pranchas lado a lado no PC
-    h += '<div class="duas">';
-    h += `<div class="bloco"><h2>Componentes do módulo <span class="n">${i.nPecas} peça(s) no cadastro</span></h2>`;
+    // pranchas do módulo primeiro (Arquitetônico 3D, Hidrossanitário, Elétrico…), depois os documentos do raio
+    h += `<div class="bloco"><h2>Pranchas do módulo <span class="n">${i.docs.filter(d => d.ultima).length}</span></h2>`;
+    h += S.cat ? (i.docs.length ? porTipo(i.docs, 'mod:' + cod) : '<div class="vazio">Nenhuma prancha com este código no nome.</div>')
+      : `<div class="vazio">${S.carregandoOD ? 'Lendo o OneDrive…' : 'Entre com a conta Microsoft para ver as pranchas.'}</div>`;
+    h += '</div>';
+    const doRaio = S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc) : [];
+    if (doRaio.length) h += `<div class="bloco"><h2>Documentos do raio ${esc(i.raio)} <span class="n">${doRaio.filter(d => d.ultima).length}</span></h2>${porTipo(doRaio, 'mraio:' + i.raio)}</div>`;
+
+    // componentes (cadastro): no fim, fechados; abrem sozinhos quando veio de uma peça lida
+    const aberto = S.compAberto.has(cod) || !!pLida;
+    h += `<details class="bloco comp" data-comp="${esc(cod)}" ${aberto ? 'open' : ''}><summary><h2>Componentes do módulo <span class="n">${i.nPecas} peça(s) no cadastro</span></h2></summary>`;
     if (!S.prod) h += `<div class="vazio">${S.carregandoProd ? 'Lendo o cadastro…' : 'Cadastro de peças indisponível.'}</div>`;
     else if (!i.produtos.length) h += '<div class="vazio">Nenhum produto deste módulo no cadastro.</div>';
     else i.produtos.forEach(pr => {
       h += `<h3>${esc(pr.id_produto)}${pr.nome_produto ? ' · ' + esc(pr.nome_produto) : ''}${pr.data_programada ? ' · programado ' + esc(pr.data_programada) : ''}</h3>
         <div class="lista">${pr.pecas.map(p => itemPeca(p, realcePeca && P.norm(p.id_peca) === P.norm(realcePeca))).join('')}</div>`;
     });
-    h += '</div>';
-
-    // pranchas
-    h += `<div class="bloco"><h2>Pranchas do módulo <span class="n">${i.docs.filter(d => d.ultima).length}</span></h2>`;
-    h += S.cat ? (i.docs.length ? porTipo(i.docs, 'mod:' + cod) : '<div class="vazio">Nenhuma prancha com este código no nome.</div>')
-      : `<div class="vazio">${S.carregandoOD ? 'Lendo o OneDrive…' : 'Entre com a conta Microsoft para ver as pranchas.'}</div>`;
-    h += '</div></div>';
-    const doRaio = S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc) : [];
-    if (doRaio.length) h += `<div class="bloco"><h2>Documentos do raio ${esc(i.raio)} <span class="n">${doRaio.filter(d => d.ultima).length}</span></h2>${porTipo(doRaio, 'mraio:' + i.raio)}</div>`;
+    h += '</details>';
     return h;
   }
 
@@ -354,8 +368,9 @@
           <li>URI de redirecionamento: plataforma <b>Aplicativo de página única (SPA)</b>, endereço <code>${esc(VP_AUTH.redirectUri())}</code></li>
           <li>Copiar o <b>ID do aplicativo (cliente)</b> e colar aqui.</li>
         </ol></div>
-      <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos e o cadastro ficam guardados aqui para abrir rápido. Nada vai para o GitHub.</div>
-        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar">Apagar dados deste aparelho</button></div></div>`;
+      <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos, o cadastro e os PDFs já abertos ficam guardados aqui para abrir rápido e sem internet. Nada vai para o GitHub.</div>
+        <div class="sub" id="cache-pdf" style="margin-top:6px">PDFs guardados: calculando…</div>
+        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button><button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
   }
 
   /* ───────── roteamento ───────── */
@@ -385,6 +400,7 @@
     if (tela === 'ler' && telaAtual === 'ler' && $('#reader')) { renderStatus(); return; }   // não reinicia a câmera
     app().innerHTML = `<div class="status" id="status">${statusHtml()}</div>` + h;
     ajustarPrevias();
+    if (tela === 'config') VP_VISOR.tamanhoCache().then(t => { const el = $('#cache-pdf'); if (el) el.textContent = `PDFs guardados: ${t.n} (${tamanho(t.b) || '0 KB'})`; });
     if (tela === 'ler') VP_LEITOR.iniciar('reader', resolverLeitura).catch(e => toast('Câmera: ' + (e && e.message ? e.message : e)));
     if (tela === 'm' && params.get('peca')) { const el = document.getElementById('peca-' + P.norm(params.get('peca'))); el && el.scrollIntoView({ block: 'center' }); }
     telaAtual = tela;
@@ -414,18 +430,62 @@
         <div class="sub">${esc(T[d.tipo].nome)} · ${esc(d.revTxt)}${d.ultima ? ' (última)' : ' (antiga)'} · ${esc(d.modulos.join(', ') || (d.raio ? 'Raio ' + d.raio : 'Geral'))} · ${esc(dataHora(d.data))} · ${esc(tamanho(d.tamanho))}</div></div>
         <button class="olho" data-fechar aria-label="Fechar">✕</button></div>
       <div class="prev-img" id="prev-img"><div class="giro" aria-label="carregando"></div></div>
-      <div class="prev-pe"><button class="btn sec" data-fechar>Fechar</button>${d.pastaUrl ? `<button class="btn sec" data-abrir="${esc(d.pastaUrl)}">Pasta</button>` : ''}<button class="btn" data-abrir="${esc(d.webUrl)}">Abrir</button></div></div>`;
+      <div class="prev-zbar" id="prev-zbar" hidden><button class="olho" data-pz="-" aria-label="Diminuir">−</button><span id="pz-txt">100%</span><button class="olho" data-pz="+" aria-label="Aumentar">+</button><span class="dica">pinça ou toque duplo</span></div>
+      <div class="prev-pe"><button class="btn sec" data-fechar>Fechar</button><button class="btn sec" data-abrir="${esc(d.webUrl)}">OneDrive</button><button class="btn" data-ver="${esc(d.id)}">Abrir</button></div></div>`;
     document.body.appendChild(f);
     const alvo = $('#prev-img');
     try {
       let url = S.miniaturas.get(docId);
       if (!url) { url = await VP_GRAPH.miniatura(docId); if (url) S.miniaturas.set(docId, url); }
       if (!$('#prev')) return;
-      alvo.innerHTML = url ? `<img src="${esc(url)}" alt="Prévia de ${esc(d.nome)}">` : '<div class="msg">O OneDrive não gerou prévia para este arquivo.</div>';
+      alvo.innerHTML = url ? `<img src="${esc(url)}" alt="Prévia de ${esc(d.nome)}" draggable="false">` : '<div class="msg">O OneDrive não gerou prévia para este arquivo.</div>';
+      const img = alvo.querySelector('img');
+      if (img) { if (img.complete) zoomPrevia(img); else img.addEventListener('load', () => zoomPrevia(img), { once: true }); }
     } catch (e) {
       if (!$('#prev')) return;
       alvo.innerHTML = `<div class="msg">${e instanceof VP_GRAPH.ErroLogin ? 'Entre com a conta Microsoft para ver a prévia.' : 'Prévia indisponível: ' + esc(e.message)}</div>`;
     }
+  }
+  // zoom da pré-visualização: −/+, pinça, toque duplo, duplo clique e Ctrl+roda no PC
+  const PZ = { z: 1, w0: 0, img: null };
+  function zoomPrevia(img) {
+    const caixa = $('#prev-img'); if (!caixa || !img.isConnected) return;
+    PZ.img = img; PZ.z = 1; PZ.w0 = img.clientWidth;
+    caixa.style.height = caixa.clientHeight + 'px'; caixa.style.flex = 'none';   // a janela não muda de tamanho ao ampliar
+    const bar = $('#prev-zbar'); if (bar) bar.hidden = false;
+    let pinca = null, ultimo = 0;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const local = (x, y) => { const r = caixa.getBoundingClientRect(); return { x: x - r.left, y: y - r.top }; };
+    caixa.addEventListener('touchstart', e => {
+      if (e.touches.length === 2) {
+        pinca = { d0: dist(e.touches), z0: PZ.z, m: local((e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2) };
+      } else if (e.touches.length === 1) {
+        const agora = Date.now();
+        if (agora - ultimo < 300) { e.preventDefault(); aplicarZoomPrevia(PZ.z > 1.2 ? 1 : 2.5, local(e.touches[0].clientX, e.touches[0].clientY)); ultimo = 0; return; }
+        ultimo = agora;
+      }
+    }, { passive: false });
+    caixa.addEventListener('touchmove', e => {
+      if (!pinca || e.touches.length !== 2) return;
+      e.preventDefault();
+      aplicarZoomPrevia(pinca.z0 * dist(e.touches) / pinca.d0, pinca.m);
+    }, { passive: false });
+    caixa.addEventListener('touchend', e => { if (e.touches.length < 2) pinca = null; });
+    caixa.addEventListener('dblclick', e => aplicarZoomPrevia(PZ.z > 1.2 ? 1 : 2.5, local(e.clientX, e.clientY)));
+    caixa.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); aplicarZoomPrevia(PZ.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), local(e.clientX, e.clientY)); }, { passive: false });
+  }
+  function aplicarZoomPrevia(z, ancora) {
+    const caixa = $('#prev-img'), img = PZ.img;
+    if (!caixa || !img || !img.isConnected || !PZ.w0) return;
+    z = Math.max(1, Math.min(6, z));
+    const antes = PZ.z;
+    const a = ancora || { x: caixa.clientWidth / 2, y: caixa.clientHeight / 2 };
+    const cx = (caixa.scrollLeft + a.x) / antes, cy = (caixa.scrollTop + a.y) / antes;
+    PZ.z = z;
+    caixa.classList.toggle('zoom', z > 1.001);
+    img.style.width = z > 1.001 ? Math.round(PZ.w0 * z) + 'px' : '';
+    caixa.scrollLeft = cx * z - a.x; caixa.scrollTop = cy * z - a.y;
+    const t = $('#pz-txt'); if (t) t.textContent = Math.round(z * 100) + '%';
   }
   function primeiroDocDaPeca(id) {
     const p = pecaPorId(id); if (!p) return null;
@@ -469,11 +529,11 @@
     if (LP.disparou) { e.preventDefault(); e.stopPropagation(); LP.disparou = false; return; }
     const t = e.target;
     if (t.closest('[data-fechar]') || t.id === 'prev') { fecharPrevia(); return; }
+    const pz = t.closest('[data-pz]'); if (pz) { e.preventDefault(); aplicarZoomPrevia(pz.dataset.pz === '+' ? PZ.z * 1.5 : PZ.z / 1.5); return; }
     const prev = t.closest('[data-prev]'); if (prev) { e.preventDefault(); e.stopPropagation(); abrirPrevia(prev.dataset.prev); return; }
+    const ver = t.closest('[data-ver]'); if (ver) { e.preventDefault(); e.stopPropagation(); fecharPrevia(); VP_VISOR.abrir(doc(ver.dataset.ver)); return; }
     const ab = t.closest('[data-abrir]'); if (ab) { e.preventDefault(); e.stopPropagation(); abrirUrl(ab.dataset.abrir); return; }
     const ir = t.closest('[data-ir]'); if (ir) { location.hash = ir.dataset.ir; return; }
-    const ch = t.closest('[data-raio]'); if (ch) { S.raio = ch.dataset.raio; LS.gravar('vp_f_raio', S.raio); render(); return; }
-    const tp = t.closest('[data-tipo]'); if (tp) { S.tipo = tp.dataset.tipo; LS.gravar('vp_f_tipo', S.tipo); render(); return; }
     const an = t.closest('[data-antigas]'); if (an) { const k = an.dataset.antigas; S.antigas.has(k) ? S.antigas.delete(k) : S.antigas.add(k); render(); return; }
     const ma = t.closest('[data-mais]'); if (ma) { S.mais[ma.dataset.mais] = true; render(); return; }
     const aba = t.closest('[data-aba]'); if (aba) { SEL.aba = aba.dataset.aba; SEL.filtro = ''; history.replaceState(null, '', '#/etiquetas'); render(); return; }
@@ -484,7 +544,8 @@
     else if (a === 'sair') { VP_AUTH.sair(); toast('Saiu da conta neste aparelho.'); render(); }
     else if (a === 'atualizar') { atualizarProducao(); atualizarOneDrive(true); }
     else if (a === 'salvar-cid') { const v = ($('#cid') || {}).value || ''; if (!/^[0-9a-f-]{36}$/i.test(v.trim())) { toast('O ID tem o formato 00000000-0000-0000-0000-000000000000.'); return; } VP_AUTH.definirClientId(v); toast('Salvo. Agora toque em Entrar.'); render(); }
-    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro guardado e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token'].forEach(LS.apagar); location.reload(); } }
+    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token'].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
+    else if (a === 'limpar-pdf') { await VP_VISOR.limparCache(); toast('PDFs guardados apagados.'); render(); }
     else if (a === 'etq-todos') { (SEL._visiveis || []).forEach(x => { if (SEL.aba === 'mod') SEL.mods.add(x); else if (x.serial) SEL.pecas.add(x.id_peca); }); render(); }
     else if (a === 'etq-nenhum') { SEL.aba === 'mod' ? SEL.mods.clear() : SEL.pecas.clear(); render(); }
     else if (a === 'etq-imprimir') {
@@ -500,9 +561,11 @@
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') fecharPrevia();
-    if (e.key === 'Enter') { const el = e.target.closest && e.target.closest('[data-abrir][role=link]'); if (el) abrirUrl(el.dataset.abrir); }
+    if (e.key === 'Enter') { const el = e.target.closest && e.target.closest('[data-ver][role=link]'); if (el) VP_VISOR.abrir(doc(el.dataset.ver)); }
   });
   document.addEventListener('change', e => {
+    if (e.target.matches('[data-fraio]')) { S.raio = e.target.value; LS.gravar('vp_f_raio', S.raio); render(); return; }
+    if (e.target.matches('[data-ftipo]')) { S.tipo = e.target.value; LS.gravar('vp_f_tipo', S.tipo); render(); return; }
     const m = e.target.closest('[data-selmod]'); if (m) { m.checked ? SEL.mods.add(m.dataset.selmod) : SEL.mods.delete(m.dataset.selmod); render(); return; }
     const p = e.target.closest('[data-selpeca]'); if (p) { p.checked ? SEL.pecas.add(p.dataset.selpeca) : SEL.pecas.delete(p.dataset.selpeca); render(); }
   });
@@ -513,6 +576,11 @@
   document.addEventListener('submit', e => {
     if (e.target.dataset.form === 'manual') { e.preventDefault(); const v = ($('#manual') || {}).value || ''; if (v.trim()) resolverLeitura(v.trim()); }
   });
+
+  document.addEventListener('toggle', e => {
+    const d = e.target; if (!d.dataset || !d.dataset.comp) return;
+    d.open ? S.compAberto.add(d.dataset.comp) : S.compAberto.delete(d.dataset.comp);
+  }, true);
 
   /* ───────── início ───────── */
   function montarTopo() {

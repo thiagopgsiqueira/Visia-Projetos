@@ -3,20 +3,21 @@
 (function (raiz) {
   'use strict';
 
+  // ordem na tela do módulo: o que mais se usa primeiro (Arquitetônico 3D, Hidrossanitário, Elétrico)
   const TIPOS = {
-    ARQ:        { nome: 'Arquitetônico',       ordem: 1 },
-    PAINEL_CAD: { nome: 'Painel CAD (parede)', ordem: 2 },
-    PAINEL_V:   { nome: 'Painel V',            ordem: 3 },
-    PISO_INF:   { nome: 'Piso inferior',       ordem: 4 },
-    PISO_SUP:   { nome: 'Piso superior',       ordem: 5 },
-    PISO_TAB:   { nome: 'Piso · tabela',       ordem: 6 },
-    TETO_GRC:   { nome: 'Teto GRC',            ordem: 7 },
-    TETO_PLACA: { nome: 'Teto placa cimentícia', ordem: 8 },
-    TETO_EST:   { nome: 'Teto estrutura',      ordem: 9 },
-    TETO_TELHA: { nome: 'Teto telha',          ordem: 10 },
-    TETO_TAB:   { nome: 'Teto · tabela',       ordem: 11 },
-    ELE:        { nome: 'Elétrico',            ordem: 12 },
-    HID:        { nome: 'Hidrossanitário',     ordem: 13 },
+    ARQ:        { nome: 'Arquitetônico (3D)',  ordem: 1 },
+    HID:        { nome: 'Hidrossanitário',     ordem: 2 },
+    ELE:        { nome: 'Elétrico',            ordem: 3 },
+    PAINEL_CAD: { nome: 'Painel CAD (parede)', ordem: 4 },
+    PAINEL_V:   { nome: 'Painel V',            ordem: 5 },
+    PISO_INF:   { nome: 'Piso inferior',       ordem: 6 },
+    PISO_SUP:   { nome: 'Piso superior',       ordem: 7 },
+    PISO_TAB:   { nome: 'Piso · tabela',       ordem: 8 },
+    TETO_GRC:   { nome: 'Teto GRC',            ordem: 9 },
+    TETO_PLACA: { nome: 'Teto placa cimentícia', ordem: 10 },
+    TETO_EST:   { nome: 'Teto estrutura',      ordem: 11 },
+    TETO_TELHA: { nome: 'Teto telha',          ordem: 12 },
+    TETO_TAB:   { nome: 'Teto · tabela',       ordem: 13 },
     CAB:        { nome: 'Cabeamento',          ordem: 14 },
     CADERNO:    { nome: 'Caderno',             ordem: 15 },
     OUTRO:      { nome: 'Outro',               ordem: 16 }

@@ -1,8 +1,10 @@
 /* sw.js — deixa o app instalável e abre a casca sem rede.
    Rede primeiro. Nunca intercepta login, Graph, OneDrive nem o Apps Script (dados sempre ao vivo). */
-const CACHE = 'visia-projetos-v3';
+const CACHE = 'visia-projetos-v4';
+const PDFS = 'vp-pdfs';                    // PDFs abertos no visor: ficam só neste aparelho
 const CASCA = ['./', 'index.html', 'css/app.css', 'js/config.js', 'js/util.js', 'js/parser.js', 'js/auth.js', 'js/graph.js',
   'js/producao.js', 'js/etiquetas.js', 'js/leitor.js', 'js/app.js', 'vendor/qrcode-generator.js', 'vendor/html5-qrcode.min.js',
+  'js/visor.js', 'vendor/pdfjs/pdf.min.js', 'vendor/pdfjs/pdf.worker.min.js',
   'manifest.json', 'icons/logo.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -10,7 +12,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CASCA)).catch(() => {}));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== PDFS).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener('fetch', e => {

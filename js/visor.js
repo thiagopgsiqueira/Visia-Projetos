@@ -328,13 +328,17 @@ const VP_VISOR = (() => {
     setTimeout(() => V && V.paineis.forEach(p => p.ajustar()), 120);
   }
 
-  function abrir(d) {
+  function abrir(d, op) {
     if (!d) return;
     if (V) fechar(true);
     if (!window.pdfjsLib) { toast('Visualizador indisponível. Abrindo no OneDrive.'); window.open(d.webUrl, '_blank', 'noopener'); return; }
     const el = montar();
     V = { el, d, comp: null, paineis: [], info: false, cheia: false, sinc: true, historico: false };
-    try { history.pushState({ vpVisor: 1 }, ''); V.historico = true; } catch (_) {}
+    try {   // vindo da prévia, o visor ocupa o lugar dela no histórico
+      if (op && op.substituir && history.state && history.state.vpPrev) history.replaceState({ vpVisor: 1 }, '');
+      else history.pushState({ vpVisor: 1 }, '');
+      V.historico = true;
+    } catch (_) {}
     CFG.aoAbrir(d);
     desenharTopo(); desenharInfo(); abrirPainel(0, d);
   }

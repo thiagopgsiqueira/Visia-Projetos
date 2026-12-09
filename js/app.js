@@ -141,8 +141,9 @@
   function verDoc(id) {
     const d = doc(id);
     if (!d) { toast('Prancha não encontrada. Atualize a lista.'); return; }
-    fecharPrevia(); fecharSugest();
-    VP_VISOR.abrir(d);
+    const daPrevia = !!$('#prev');
+    removerPrevia(); fecharSugest();
+    VP_VISOR.abrir(d, { substituir: daPrevia });
   }
 
   /* ───────── pedaços de HTML ───────── */
@@ -769,41 +770,81 @@
   window.addEventListener('resize', () => ajustarPrevias());
 
   /* ───────── pré-visualização (toque longo / olho / botão direito) ───────── */
-  function fecharPrevia() { const f = $('#prev'); if (f) f.remove(); }
+  // a prévia entra no histórico: o voltar do celular fecha só ela
+  function removerPrevia() { const f = $('#prev'); if (f) f.remove(); document.body.classList.remove('com-prev'); }
+  function fecharPrevia() {
+    const f = $('#prev'); if (!f) return;
+    const sai = () => { if (history.state && history.state.vpPrev) history.back(); else removerPrevia(); };
+    const folha = f.querySelector('.prev');
+    if (folha && !matchMedia('(prefers-reduced-motion: reduce)').matches) { f.classList.remove('aberta'); setTimeout(sai, 180); } else sai();
+  }
+  // a miniatura começa a ser pedida quando o dedo encosta, antes de a prévia abrir
+  function pedirMiniatura(id) {
+    if (!id || S.miniaturas.has(id)) return S.miniaturas.get(id);
+    const p = VP_GRAPH.miniatura(id).then(url => { if (url) { const im = new Image(); im.src = url; } return url; });
+    p.catch(() => S.miniaturas.delete(id));
+    S.miniaturas.set(id, p);
+    return p;
+  }
   async function abrirPrevia(docId) {
     const d = doc(docId);
     if (!d) { toast('Sem prancha para pré-visualizar.'); return; }
-    fecharPrevia();
+    const jaAberta = !!$('#prev');
+    removerPrevia();
     const f = document.createElement('div');
     f.className = 'fundo-prev'; f.id = 'prev';
-    f.innerHTML = `<div class="prev" role="dialog" aria-modal="true" aria-label="Pré-visualização">
-      <div class="puxador"></div>
-      <div class="prev-cab"><div class="tx"><div class="nm">${esc(d.nome)}</div>
-        <div class="sub">${esc(T[d.tipo].nome)} · ${esc(d.revTxt)}${d.ultima ? ' (atual)' : ' (antiga)'} · ${esc(d.modulos.join(', ') || (d.raio ? 'Raio ' + d.raio : 'Geral'))} · ${esc(dataHora(d.data))} · ${esc(tamanho(d.tamanho))}</div></div>
-        <button class="olho" data-fechar aria-label="Fechar">✕</button></div>
+    f.innerHTML = `<div class="prev" role="dialog" aria-modal="true" aria-label="Pré-visualização de ${esc(d.nome)}">
+      <div class="prev-arrasta" id="prev-arrasta"><div class="puxador"></div>
+        <div class="prev-cab"><span class="ic t-${d.tipo}">${SIGLA[d.tipo] || '·'}</span><div class="tx"><div class="nm">${esc(d.nome)}</div>
+          <div class="sub">${esc(T[d.tipo].nome)} · <b class="${d.ultima ? 'ok' : ''}">${esc(d.revTxt)} ${d.ultima ? 'atual' : 'antiga'}</b> · ${esc(ondeDoc(d))} · ${esc(soData(d.data))}${d.tamanho ? ' · ' + esc(tamanho(d.tamanho)) : ''}</div></div>
+          <button class="prev-x" data-fechar aria-label="Fechar">✕</button></div></div>
       <div class="prev-img" id="prev-img"><div class="giro" aria-label="carregando"></div></div>
-      <div class="prev-zbar" id="prev-zbar" hidden><button class="olho" data-pz="-" aria-label="Diminuir">−</button><span id="pz-txt">100%</span><button class="olho" data-pz="+" aria-label="Aumentar">+</button><span class="dica">pinça ou toque duplo</span></div>
-      <div class="prev-pe"><button class="btn sec" data-fechar>Fechar</button><button class="btn sec" data-abrir="${esc(d.webUrl)}">OneDrive</button><button class="btn" data-ver="${esc(d.id)}">Abrir</button></div></div>`;
+      <div class="prev-zbar" id="prev-zbar" hidden><button class="olho" data-pz="-" aria-label="Diminuir">−</button><span id="pz-txt">100%</span><button class="olho" data-pz="+" aria-label="Aumentar">+</button><span class="dica">dois toques ou pinça: zoom · arraste para baixo: fechar</span></div>
+      <div class="prev-pe"><button class="btn sec" data-abrir="${esc(d.webUrl)}">OneDrive</button><button class="btn principal" data-ver="${esc(d.id)}">Abrir a prancha inteira</button></div></div>`;
     document.body.appendChild(f);
+    document.body.classList.add('com-prev');
+    if (!jaAberta || !(history.state && history.state.vpPrev)) { try { history.pushState({ vpPrev: 1 }, ''); } catch (_) {} }
+    requestAnimationFrame(() => requestAnimationFrame(() => f.classList.add('aberta')));
+    arrastarParaFechar(f);
     const alvo = $('#prev-img');
     try {
-      let url = S.miniaturas.get(docId);
-      if (!url) { url = await VP_GRAPH.miniatura(docId); if (url) S.miniaturas.set(docId, url); }
-      if (!$('#prev')) return;
+      const url = await pedirMiniatura(docId);
+      if (!$('#prev') || !alvo.isConnected) return;
       alvo.innerHTML = url ? `<img src="${esc(url)}" alt="Prévia de ${esc(d.nome)}" draggable="false">` : '<div class="msg">O OneDrive não gerou prévia para este arquivo.</div>';
       const img = alvo.querySelector('img');
       if (img) { if (img.complete) zoomPrevia(img); else img.addEventListener('load', () => zoomPrevia(img), { once: true }); }
     } catch (e) {
-      if (!$('#prev')) return;
+      if (!$('#prev') || !alvo.isConnected) return;
       alvo.innerHTML = `<div class="msg">${e instanceof VP_GRAPH.ErroLogin ? 'Entre com a conta Microsoft para ver a prévia.' : 'Prévia indisponível: ' + esc(e.message)}</div>`;
     }
+  }
+  // puxar a janela para baixo fecha (pelo puxador e pelo cabeçalho)
+  function arrastarParaFechar(f) {
+    const zona = f.querySelector('#prev-arrasta'), folha = f.querySelector('.prev');
+    let y0 = null, dy = 0;
+    zona.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      y0 = e.clientY; dy = 0; folha.style.transition = 'none';
+      try { zona.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    zona.addEventListener('pointermove', e => {
+      if (y0 == null) return;
+      dy = Math.max(0, e.clientY - y0);
+      folha.style.transform = `translateY(${dy}px)`;
+      f.style.backgroundColor = `rgba(15,22,38,${Math.max(0.1, 0.55 - dy / 600)})`;
+    });
+    const fim = () => {
+      if (y0 == null) return;
+      y0 = null; folha.style.transition = ''; f.style.backgroundColor = '';
+      if (dy > 110) { folha.style.transform = 'translateY(105%)'; fecharPrevia(); } else folha.style.transform = '';
+    };
+    zona.addEventListener('pointerup', fim); zona.addEventListener('pointercancel', fim);
   }
   // zoom da pré-visualização: −/+, pinça, toque duplo, duplo clique e Ctrl+roda no PC
   const PZ = { z: 1, w0: 0, img: null };
   function zoomPrevia(img) {
     const caixa = $('#prev-img'); if (!caixa || !img.isConnected) return;
     PZ.img = img; PZ.z = 1; PZ.w0 = img.clientWidth;
-    caixa.style.height = caixa.clientHeight + 'px'; caixa.style.flex = 'none';   // a janela não muda de tamanho ao ampliar
     const bar = $('#prev-zbar'); if (bar) bar.hidden = false;
     let pinca = null, ultimo = 0;
     const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
@@ -854,11 +895,12 @@
     if (!el || el.closest('#sugest') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancelarLP(); LP.disparou = false; LP.el = el; LP.x = e.clientX; LP.y = e.clientY;
     el.classList.add('pressionando');
+    if (S.cat && VP_AUTH.temSessao()) { const id = alvoPrevia(el); if (id) pedirMiniatura(id); }
     LP.timer = setTimeout(() => {
       LP.disparou = true; const alvo = alvoPrevia(el); cancelarLP();
       try { navigator.vibrate && navigator.vibrate(25); } catch (_) {}
       alvo ? abrirPrevia(alvo) : toast('Sem prancha ligada a esta peça.');
-    }, 480);
+    }, 400);
   });
   document.addEventListener('pointermove', e => { if (LP.el && Math.hypot(e.clientX - LP.x, e.clientY - LP.y) > 10) cancelarLP(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => document.addEventListener(t, () => { if (LP.timer) cancelarLP(); }));
@@ -949,8 +991,8 @@
     if (ret.erro) S.loginErro = ret.erro;
     aplicarOneDrive(LS.ler(K_OD));
     aplicarProducao(VP_PROD.doCache());
-    window.addEventListener('hashchange', () => { fecharPrevia(); fecharSugest(); render(); window.scrollTo(0, 0); });   // a janelinha não atravessa a troca de tela
-    window.addEventListener('popstate', () => { if (!VP_VISOR.aberto()) render(); });
+    window.addEventListener('hashchange', () => { removerPrevia(); fecharSugest(); render(); window.scrollTo(0, 0); });   // a janelinha não atravessa a troca de tela
+    window.addEventListener('popstate', () => { if ($('#prev')) { removerPrevia(); return; } if (!VP_VISOR.aberto()) render(); });
     render();
     atualizarProducao();
     if (VP_AUTH.clientId() && !ret.erro) atualizarOneDrive(false);

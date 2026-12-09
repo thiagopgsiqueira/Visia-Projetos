@@ -48,6 +48,10 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
   (`@microsoft.graph.downloadUrl` temporário; reserva `/content` com o token) e uma cópia fica só no Cache
   Storage do aparelho (`vp-pdfs`), apagável em Configurações. Nunca no repositório.
 - O botão "OneDrive" usa o `webUrl` do Graph (link de dono). Nunca criar link de compartilhamento.
+- Pré-visualização (segurar 0,4 s, olho ou botão direito): folha grande (90% da tela no celular, janela
+  centralizada no PC), miniatura de 1600 px pedida quando o dedo encosta, zoom, arrastar para baixo fecha,
+  voltar do celular fecha só a prévia; "Abrir a prancha inteira" troca a prévia pelo visualizador no histórico.
+  Sem navegação anterior/próxima dentro da prévia (o Thiago recusou em 09/12/2026).
 - Visualizador: troca de revisão (mesmo código), girar, tela cheia, informações com histórico e comparação lado
   a lado de duas revisões (zoom e rolagem sincronizados; no celular em pé, uma em cima da outra).
 

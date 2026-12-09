@@ -17,20 +17,31 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-<header class="topo">
-  <div class="topo-linha">
-    <a href="#/" aria-label="Início"><img class="logo" src="icons/logo.svg" alt="Visia Construção Modular"></a>
-    <div class="titulo">Projetos<small>Santa Catarina · OneDrive</small></div>
-    <a class="ico" id="btn-ler" href="#/ler" aria-label="Ler etiqueta" title="Ler etiqueta"></a>
-    <a class="ico" id="btn-etq" href="#/etiquetas" aria-label="Etiquetas" title="Etiquetas"></a>
-    <a class="ico" id="btn-conta" href="#/config" aria-label="Conta e atualização" title="Conta e atualização"></a>
+<div class="casca" id="casca">
+  <nav class="lateral" id="lateral" aria-label="Menu principal">
+    <div class="lat-topo">
+      <a class="lat-logo" href="#/" aria-label="Visão geral"><img src="icons/logo.svg" alt="Visia Construção Modular"></a>
+      <button class="lat-alt" id="lat-alt" aria-label="Recolher ou abrir o menu" aria-expanded="true"></button>
+    </div>
+    <div class="lat-itens" id="lat-itens"></div>
+    <div class="lat-sync" id="lat-sync"><div id="status"></div></div>
+  </nav>
+  <div class="lat-fundo" id="lat-fundo"></div>
+  <div class="principal">
+    <header class="topo">
+      <a class="topo-logo" href="#/" aria-label="Visão geral"><img class="logo" src="icons/logo.svg" alt="Visia Construção Modular"></a>
+      <div class="busca" id="busca-caixa" role="search">
+        <span class="lupa" id="lupa" aria-hidden="true"></span>
+        <input id="q" type="search" placeholder="Módulo, peça, OP ou arquivo" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Buscar" aria-controls="sugest" aria-expanded="false">
+        <button class="limpar" id="limpar" aria-label="Limpar busca">×</button>
+        <div class="sugest" id="sugest" hidden></div>
+      </div>
+      <a class="ico" id="btn-ler" href="#/ler" aria-label="Ler etiqueta" title="Ler etiqueta"></a>
+    </header>
+    <main id="app" aria-live="polite"></main>
   </div>
-  <div class="busca">
-    <input id="q" type="search" placeholder="Módulo, peça, OP ou arquivo" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Buscar">
-    <button class="limpar" id="limpar" aria-label="Limpar busca">×</button>
-  </div>
-</header>
-<main id="app" aria-live="polite"></main>
+</div>
+<nav class="inferior" id="inferior" aria-label="Menu"></nav>
 
 <script src="js/config.js"></script>
 <script src="js/util.js"></script>

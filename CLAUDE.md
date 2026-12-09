@@ -24,13 +24,19 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
   Existe uma cópia antiga em `3. Engenharia/...` na raiz do OneDrive: o app a ignora.
 - Pastas ignoradas: `_SINCRONIZACAO`, `Claude outputs`, `_OBSOLETOS`, qualquer pasta que comece com `_`.
 - Classificação só pelo nome do arquivo e das pastas (`js/parser.js`). Nada de status do Autodoc.
-- Revisão: a maior revisão do mesmo código é a ÚLTIMA; as outras aparecem em cinza, abaixo.
+- Revisão: a maior revisão do mesmo código é a ÚLTIMA; as outras ficam no relógio de cada prancha (histórico)
+  e no filtro "Atual + antigas". Empate de revisão (ex.: `_00` e `_R00`): vence o arquivo modificado por último.
 - Ordem das pranchas no módulo: Arquitetônico (3D), Hidrossanitário, Elétrico, depois o resto (`TIPOS[].ordem`).
 - Tela do módulo: pranchas do módulo, documentos do raio, e por último os componentes (fechados; abrem
   sozinhos quando o módulo foi aberto pela leitura de uma peça).
 - "Em execução hoje": módulo com `data_entrada ≤ hoje ≤ data_saida` no `abastecimento` (sem saída: só no
-  dia da entrada), hoje no fuso do aparelho. Fica destacado na grade e num bloco no topo do início.
-  Empate de revisão (ex.: `_00` e `_R00`): vence o arquivo modificado por último.
+  dia da entrada), hoje no fuso do aparelho. Fica destacado (e primeiro) nos cartões e num bloco na Visão geral.
+- Só dados reais na tela: números da Visão geral, "Atualizações recentes" (data do arquivo no OneDrive) e
+  histórico de revisões saem do OneDrive e do cadastro. Nada inventado.
+- Navegação: menu lateral no PC (recolhível, guardado em `vp_menu_curto`), menu estreito que abre por cima no
+  tablet (700–1079 px), barra embaixo no celular (Início, Projetos, Módulos, Documentos, Mais).
+- Filtros são listas com seta (`<select data-f="grupo.campo">`), guardados no aparelho (`vp_fm`, `vp_fd`).
+  Favoritos (`vp_favs`), últimos abertos (`vp_recentes`) e pesquisas recentes (`vp_buscas`) também ficam só no aparelho.
 - Uma prancha pode valer para vários módulos: pasta "MI-1-02 - MI-1-34", piso "MI-1-05-06-07-08…".
 - Documento sem módulo no nome fica em "do raio" (dentro de cada módulo do raio) ou em "Geral".
 - Componentes do módulo = peças do cadastro (`produtos[].pecas` → `listar_pecas`). Um módulo pode ter
@@ -40,6 +46,8 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
   (`@microsoft.graph.downloadUrl` temporário; reserva `/content` com o token) e uma cópia fica só no Cache
   Storage do aparelho (`vp-pdfs`), apagável em Configurações. Nunca no repositório.
 - O botão "OneDrive" usa o `webUrl` do Graph (link de dono). Nunca criar link de compartilhamento.
+- Visualizador: troca de revisão (mesmo código), girar, tela cheia, informações com histórico e comparação lado
+  a lado de duas revisões (zoom e rolagem sincronizados; no celular em pé, uma em cima da outra).
 
 ## 3. O que NÃO fazer
 
@@ -54,13 +62,19 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
 ### Rotas (hash)
 | Rota | Tela |
 |---|---|
-| `#/` | início: busca, filtros, módulos por raio |
-| `#/m/{MODULO}` | módulo (ex.: `#/m/MI-1-05`): componentes, pranchas, documentos do raio |
+| `#/` | Visão geral: números, em execução hoje, últimos abertos, atualizações, favoritos, sincronização |
+| `#/projetos` | raios do projeto: módulos, pranchas, hoje, documentos do raio |
+| `#/modulos?raio=&doc=&sit=&ordem=` | cartões de módulo com filtros (o link aplica e limpa o endereço) |
+| `#/docs?raio=&escopo=&cat=&rev=&ordem=&q=` | todos os documentos por categoria (colunas no PC) |
+| `#/revisoes` | atualizações recentes e documentos com mais de uma revisão |
+| `#/favoritos` | módulos favoritos |
+| `#/mais` | atalhos do celular (revisões, favoritos, leitor, etiquetas, configurações) |
+| `#/m/{MODULO}` | módulo (ex.: `#/m/MI-1-05`): pranchas, documentos do raio, componentes (fechados) |
 | `#/p/{ID_PECA}` | peça: dados do cadastro e pranchas ligadas |
 | `#/busca?q={texto}` | resultado de busca |
 | `#/ler` | leitor de etiqueta |
 | `#/etiquetas` | impressão de etiquetas de módulo e de peça |
-| `#/config` | login, Client ID, atualização |
+| `#/config` | login, Client ID, sincronização, dados do aparelho |
 
 ### Leitura de etiqueta (ordem de resolução)
 1. Link do próprio app (`…#/m/X`, `…#/p/X`) → rota.

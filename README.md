@@ -1,9 +1,11 @@
 # Visia · Projetos
 
 Localizador dos projetos da obra Santa Catarina guardados no OneDrive.
-Busca por módulo, peça (cadastro do app de produção), OP ou nome de arquivo; abre o PDF dentro do app
-(zoom com pinça); destaca os módulos em execução hoje (cronograma da produção); toque longo abre a
-pré-visualização com zoom; lê e imprime etiquetas 100 × 50 mm.
+Visão geral, projetos por raio, módulos e documentos com filtros, histórico de revisões e favoritos.
+Busca com sugestões por módulo, peça (cadastro do app de produção), OP ou nome de arquivo; abre o PDF dentro
+do app (zoom com pinça, troca de revisão, girar, tela cheia, comparação de revisões lado a lado); destaca os
+módulos em execução hoje (cronograma da produção); toque longo abre a pré-visualização com zoom; lê e imprime
+etiquetas 100 × 50 mm. Menu lateral no PC, menu estreito no tablet, barra embaixo no celular.
 
 - Nenhum projeto fica neste repositório. A lista é lida do OneDrive no navegador, com o login Microsoft do dono.
 - Regras, contratos e o que não fazer: [AGENTS.md](AGENTS.md).

@@ -1,21 +1,35 @@
-/* app.js — telas, rotas, busca e pré-visualização no toque longo */
+/* app.js — navegação, telas, busca com sugestões e pré-visualização no toque longo.
+   Menu lateral no computador (recolhível), menu estreito que abre no tablet, barra embaixo no celular. */
 (() => {
   const C = window.VP_CONFIG, P = VP_PARSER, T = P.TIPOS;
   const K_OD = 'vp_onedrive';
   const S = {
     cat: null, odEm: null, raiz: null, odErro: null, carregandoOD: false, progresso: 0,
     prodBruto: null, prod: null, prodErro: null, carregandoProd: false,
-    raio: LS.ler('vp_f_raio', ''), tipo: LS.ler('vp_f_tipo', ''), antigas: new Set(), mais: {},
-    loginErro: null, miniaturas: new Map(), compAberto: new Set()
+    loginErro: null, miniaturas: new Map(), mais: {},
+    compAberto: new Set(), histAberto: new Set(),
+    favs: new Set(LS.ler('vp_favs', [])),
+    recentes: LS.ler('vp_recentes', []),
+    buscas: LS.ler('vp_buscas', []),
+    fm: Object.assign({ raio: '', doc: '', sit: '', ordem: 'codigo' }, LS.ler('vp_fm', {})),          // filtros de Módulos
+    fd: Object.assign({ raio: '', escopo: '', cat: '', rev: 'atuais', ordem: 'data', q: '' }, LS.ler('vp_fd', {})),   // Documentos
+    fmod: { q: '', cat: '', rev: 'atuais' }, fmodCod: '',                                                 // dentro do módulo
+    menuCurto: !!LS.ler('vp_menu_curto', false),
+    _im: new Map(), _hoje: new Map()
   };
+  const GUARDA = { fm: 'vp_fm', fd: 'vp_fd' };
   const $ = s => document.querySelector(s);
   const app = () => $('#app');
 
   /* ───────── dados ───────── */
   function aplicarOneDrive(d) {
     if (!d || !Array.isArray(d.arquivos)) return;
-    S.cat = P.montarCatalogo(d.arquivos);
-    S.odEm = d.em; S.raiz = d.raiz;
+    const cat = P.montarCatalogo(d.arquivos);
+    const porCodigo = new Map();
+    cat.docs.forEach(x => { if (!porCodigo.has(x.codigo)) porCodigo.set(x.codigo, []); porCodigo.get(x.codigo).push(x); });
+    porCodigo.forEach(l => l.sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev) || String(b.data).localeCompare(String(a.data))));
+    cat.porCodigo = porCodigo;
+    S.cat = cat; S.odEm = d.em; S.raiz = d.raiz;
   }
   function aplicarProducao(d) {
     if (!d) return;
@@ -55,13 +69,17 @@
   /* ───────── ajudantes de dados ───────── */
   const doc = id => S.cat && S.cat.porId.get(id);
   const ordemMod = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true });
+  const ordemTipo = (a, b) => T[a].ordem - T[b].ordem;
+  const revisoesDe = d => (S.cat && S.cat.porCodigo && S.cat.porCodigo.get(d.codigo)) || [d];
   function modulosConhecidos() {
     const set = new Set();
     if (S.cat) S.cat.modulos.forEach((_, k) => set.add(k));
     if (S.prod) S.prod.porModulo.forEach((_, k) => set.add(k));
+    S._hoje.forEach((_, k) => set.add(k));
     return [...set].sort(ordemMod);
   }
   function infoModulo(cod) {
+    if (S._im.has(cod)) return S._im.get(cod);
     const m = S.cat && S.cat.modulos.get(cod);
     let raio = m ? m.raio : '', raioNome = m ? m.raioNome : '';
     if (!raio && S.cat && S.cat.prefixoRaio[cod.slice(0, 2)]) {
@@ -70,7 +88,13 @@
     }
     const produtos = S.prod && S.prod.porModulo.get(cod) ? [...S.prod.porModulo.get(cod).values()] : [];
     const nPecas = produtos.reduce((a, p) => a + p.pecas.length, 0);
-    return { codigo: cod, raio, raioNome, m, produtos, nPecas, docs: m ? m.docs.map(doc).filter(Boolean) : [] };
+    const docs = m ? m.docs.map(doc).filter(Boolean) : [];
+    const ultimas = docs.filter(d => d.ultima);
+    const tem = new Set(ultimas.map(d => d.tipo));
+    const ultimaData = ultimas.reduce((a, d) => (d.data > a ? d.data : a), '');
+    const i = { codigo: cod, raio, raioNome, m, produtos, nPecas, docs, ultimas, tem, ultimaData };
+    S._im.set(cod, i);
+    return i;
   }
   function pecaPorId(id) { return S.prod && S.prod.porId.get(P.norm(id)); }
   function contextoPeca(p) {
@@ -83,43 +107,85 @@
   const ultimasPrimeiro = docs => docs.slice().sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev));
   // módulos em execução hoje, pelo cronograma do app de produção (entrada ≤ hoje ≤ saída)
   const modsHoje = () => VP_PROD.emExecucao(S.prodBruto && S.prodBruto.cron);
-  function cartaoMod(i, H) {
-    const h = H && H.get(i.codigo);
-    return `<a class="mod${h ? ' hoje' : ''}" href="#/m/${encodeURIComponent(i.codigo)}"${h ? ` title="Em execução hoje, até ${esc(h.ateTxt)}"` : ''}>${h ? '<span class="selo">HOJE</span>' : ''}${esc(i.codigo)}<small>${i.docs.filter(d => d.ultima).length} pr · ${i.nPecas} pç</small></a>`;
+  const raiosOrdenados = () => S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
+  const ondeDoc = d => d.modulos.length ? d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
+  const soData = dataCurta;
+  function quando(iso) {
+    const d = new Date(iso); if (isNaN(d)) { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
+    const hoje = new Date(), ontem = new Date(Date.now() - 864e5);
+    const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === hoje.toDateString()) return 'Hoje, ' + hm;
+    if (d.toDateString() === ontem.toDateString()) return 'Ontem, ' + hm;
+    return d.toLocaleDateString('pt-BR', d.getFullYear() === hoje.getFullYear() ? { day: '2-digit', month: '2-digit' } : undefined) + ', ' + hm;
+  }
+
+  /* favoritos, recentes, pesquisas */
+  function alternarFav(cod) {
+    S.favs.has(cod) ? S.favs.delete(cod) : S.favs.add(cod);
+    LS.gravar('vp_favs', [...S.favs]);
+    toast(S.favs.has(cod) ? `${cod} nos favoritos.` : `${cod} saiu dos favoritos.`, 1600);
+    render();
+  }
+  function registrarRecente(id) {
+    S.recentes = [id, ...S.recentes.filter(x => x !== id)].slice(0, 12);
+    LS.gravar('vp_recentes', S.recentes);
+  }
+  function salvarBusca(q) {
+    q = String(q || '').trim(); if (!q) return;
+    S.buscas = [q, ...S.buscas.filter(x => x.toUpperCase() !== q.toUpperCase())].slice(0, 8);
+    LS.gravar('vp_buscas', S.buscas);
+  }
+  function verDoc(id) {
+    const d = doc(id);
+    if (!d) { toast('Prancha não encontrada. Atualize a lista.'); return; }
+    fecharPrevia(); fecharSugest();
+    VP_VISOR.abrir(d);
   }
 
   /* ───────── pedaços de HTML ───────── */
   const SIGLA = { ARQ: 'ARQ', PAINEL_CAD: 'CAD', PAINEL_V: 'V', PISO_INF: 'P.I', PISO_SUP: 'P.S', PISO_TAB: 'TAB', TETO_GRC: 'GRC',
     TETO_PLACA: 'PLC', TETO_EST: 'EST', TETO_TELHA: 'TEL', TETO_TAB: 'TAB', ELE: 'ELE', HID: 'HID', CAB: 'CAB', CADERNO: 'CDN', OUTRO: '·' };
+  const ic = (nome, tam = 18) => (ICONES[nome] || '').replace('<svg', `<svg width="${tam}" height="${tam}" aria-hidden="true"`);
 
-  function itemDoc(d, extraSub) {
-    const mods = d.modulos.length ? d.modulos.slice(0, 4).join(', ') + (d.modulos.length > 4 ? ` +${d.modulos.length - 4}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
-    return `<div class="item ${d.ultima ? '' : 'antiga'}" role="link" tabindex="0" data-doc="${esc(d.id)}" data-ver="${esc(d.id)}">
-      <div class="ic">${SIGLA[d.tipo] || '·'}</div>
-      <div class="tx"><div class="nm">${esc(d.nome)}</div>
-        <div class="sub">${esc(T[d.tipo].nome)} · ${esc(mods)}${d.data ? ' · ' + esc(dataHora(d.data).split(' ')[0]) : ''}${extraSub ? ' · ' + extraSub : ''}</div></div>
-      <div class="acao"><span class="rev ${d.ultima ? '' : 'antiga'}">${esc(d.revTxt)}${d.ultima ? '' : ' antiga'}</span>
-        <button class="olho" data-prev="${esc(d.id)}" aria-label="Pré-visualizar">${ICONES.olho}</button></div></div>`;
+  function cab(titulo, sub, op = {}) {
+    return `<div class="cab">${op.voltar ? '<button class="voltar" data-acao="voltar" aria-label="Voltar">←</button>' : ''}
+      <div class="cab-tx"><h1>${titulo}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}${op.selo || ''}</div>${op.acoes ? `<div class="cab-acoes">${op.acoes}</div>` : ''}</div>`;
   }
 
-  function listaDocs(docs, chave, limite = 60) {
-    const ult = docs.filter(d => d.ultima), ant = docs.filter(d => !d.ultima);
-    const abertas = S.antigas.has(chave);
-    const mostrar = (S.mais[chave] ? ult : ult.slice(0, limite));
-    let h = '<div class="lista">' + mostrar.map(d => itemDoc(d)).join('') + '</div>';
-    if (ult.length > mostrar.length) h += `<button class="mostrar" data-mais="${esc(chave)}">Mostrar mais ${ult.length - mostrar.length}</button>`;
-    if (ant.length) {
-      h += `<button class="mostrar" data-antigas="${esc(chave)}">${abertas ? 'Esconder' : 'Mostrar'} ${ant.length} revisão(ões) antiga(s)</button>`;
-      if (abertas) h += '<div class="lista">' + ant.map(d => itemDoc(d)).join('') + '</div>';
+  // uma prancha: nome, tipo, módulos, data, tamanho, revisão, olho (prévia) e relógio (revisões)
+  function linhaDoc(d, op = {}) {
+    const revs = op.hist === false ? [d] : revisoesDe(d);
+    const temHist = revs.length > 1;
+    const aberto = temHist && S.histAberto.has(d.codigo);
+    let h = `<div class="item doc ${d.ultima ? '' : 'antiga'}" role="link" tabindex="0" data-doc="${esc(d.id)}" data-ver="${esc(d.id)}">
+      <div class="ic t-${d.tipo}">${SIGLA[d.tipo] || '·'}</div>
+      <div class="tx"><div class="nm">${esc(d.nome)}</div>
+        <div class="sub">${op.semTipo ? '' : esc(T[d.tipo].nome) + ' · '}${esc(ondeDoc(d))}${d.data ? ' · ' + esc(soData(d.data)) : ''}${d.tamanho ? ' · ' + esc(tamanho(d.tamanho)) : ''}</div></div>
+      <div class="c-mod">${esc(ondeDoc(d))}</div><div class="c-data">${esc(soData(d.data))}</div><div class="c-tam">${esc(tamanho(d.tamanho))}</div>
+      <div class="acao"><span class="rev ${d.ultima ? '' : 'antiga'}">${esc(d.revTxt)}${d.ultima ? '' : ' antiga'}</span>
+        <button class="olho" data-prev="${esc(d.id)}" aria-label="Pré-visualizar">${ICONES.olho}</button>
+        ${op.hist === false ? '' : temHist ? `<button class="olho ${aberto ? 'on' : ''}" data-hist="${esc(d.codigo)}" aria-label="Revisões deste documento" aria-expanded="${aberto}" title="Revisões">${ICONES.historico}</button>` : '<span class="olho-vazio"></span>'}</div></div>`;
+    if (aberto) {
+      h += `<div class="hist" role="group" aria-label="Revisões de ${esc(d.nome)}">${revs.map(r => `<div class="hist-l ${r.id === d.id ? 'eu' : ''}" role="link" tabindex="0" data-ver="${esc(r.id)}" data-doc="${esc(r.id)}">
+        <b>${esc(r.revTxt)}</b><span>${esc(dataHora(r.data))}</span><span>${esc(tamanho(r.tamanho))}</span><span class="st ${r.ultima ? 'ok' : ''}">${r.ultima ? 'Atual' : 'Substituída'}</span></div>`).join('')}</div>`;
     }
     return h;
   }
 
-  function porTipo(docs, chaveBase) {
+  function listaDocs(docs, chave, limite = 40, op = {}) {
+    const mostrar = S.mais[chave] ? docs : docs.slice(0, limite);
+    let h = `<div class="lista${op.tabela ? ' tabela' : ''}">` + mostrar.map(d => linhaDoc(d, op)).join('') + '</div>';
+    if (docs.length > mostrar.length) h += `<button class="mostrar" data-mais="${esc(chave)}">Mostrar mais ${docs.length - mostrar.length}</button>`;
+    return h;
+  }
+  // agrupa por tipo, na ordem ARQ → HID → ELE → resto
+  function porTipo(docs, chave, op = {}) {
     const grupos = {};
     docs.forEach(d => { (grupos[d.tipo] = grupos[d.tipo] || []).push(d); });
-    return Object.keys(grupos).sort((a, b) => T[a].ordem - T[b].ordem)
-      .map(t => `<h3>${esc(T[t].nome)} <span class="n">(${grupos[t].filter(d => d.ultima).length})</span></h3>${listaDocs(grupos[t], chaveBase + ':' + t)}`).join('');
+    return Object.keys(grupos).sort(ordemTipo).map(t => {
+      const lista = grupos[t].slice().sort(op.ordenar || ((a, b) => (b.ultima - a.ultima) || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true })));
+      return `<section class="grupo"><h3>${esc(T[t].nome)} <span class="n">(${lista.filter(d => d.ultima).length})</span></h3>${listaDocs(lista, chave + ':' + t, op.limite || 40, Object.assign({ semTipo: true }, op))}</section>`;
+    }).join('');
   }
 
   function statusTxt(p) {
@@ -140,7 +206,26 @@
         <div class="pecas-pr">${botoes || (S.cat ? '<span class="sub">sem prancha ligada</span>' : '')}</div></div></div>`;
   }
 
-  /* ───────── telas ───────── */
+  // cartão de módulo: código, selo HOJE, estrela, nº de pranchas e peças, se tem ARQ/HID/ELE
+  function cartaoMod(i) {
+    const h = S._hoje.get(i.codigo), fav = S.favs.has(i.codigo);
+    const disp = ['ARQ', 'HID', 'ELE'].map(t => i.tem.has(t) ? `<span class="dp ok">${t}</span>` : `<span class="dp falta">sem ${t}</span>`).join('');
+    return `<a class="mcard${h ? ' hoje' : ''}" href="#/m/${encodeURIComponent(i.codigo)}">
+      <div class="mc-topo"><div class="mc-id">${h ? `<span class="selo">HOJE · até ${esc(h.ateTxt)}</span>` : ''}<b class="mc-cod">${esc(i.codigo)}</b></div>
+        <button class="estrela${fav ? ' on' : ''}" data-fav="${esc(i.codigo)}" aria-label="${fav ? 'Tirar dos favoritos' : 'Marcar como favorito'}" aria-pressed="${fav}">★</button></div>
+      <div class="mc-sub">${i.ultimas.length} prancha${i.ultimas.length === 1 ? '' : 's'} · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}</div>
+      ${S.cat ? `<div class="mc-disp">${disp}</div>` : ''}</a>`;
+  }
+
+  // lista com seta (filtro). chave = "grupo.campo" (fm, fd ou fmod)
+  function filtro(chave, rot, opcoes, valor) {
+    return `<label class="campo"><span>${rot}</span><select data-f="${chave}">${opcoes.map(([v, t]) => `<option value="${esc(v)}" ${String(valor) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  }
+  function campoTexto(chave, rot, valor, ph, id) {
+    return `<label class="campo"><span>${rot}</span><input type="search" id="${id}" data-f="${chave}" value="${esc(valor)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`;
+  }
+
+  /* ───────── avisos e sincronização ───────── */
   function avisos() {
     let h = '';
     if (S.loginErro) h += `<div class="aviso erro">${esc(S.loginErro)}</div>`;
@@ -154,110 +239,235 @@
     if (S.prodErro && !S.prod) h += `<div class="aviso erro">Cadastro de peças: ${esc(S.prodErro)} <button class="btn sec" data-acao="atualizar">Tentar de novo</button></div>`;
     return h;
   }
+  const vazioOD = () => `<div class="vazio">${S.carregandoOD ? 'Lendo o OneDrive…' : 'Entre com a conta Microsoft para ver as pranchas.'}</div>`;
 
+  function estadoOD() {
+    if (S.carregandoOD) return { cor: 'lendo', txt: `OneDrive: lendo… ${S.progresso || ''}` };
+    if (S.odErro && S.odErro !== 'config') return { cor: 'erro', txt: S.odErro === 'login' ? 'OneDrive: entrar de novo' : 'OneDrive: erro na leitura' };
+    if (S.cat) return { cor: 'ok', txt: `OneDrive ${dataHora(S.odEm)} · ${S.cat.docs.length} pranchas · ${S.cat.modulos.size} módulos` };
+    return { cor: 'erro', txt: 'OneDrive: não carregado' };
+  }
+  function estadoProd() {
+    if (S.carregandoProd) return { cor: 'lendo', txt: 'Cadastro: lendo…' };
+    if (S.prod) return { cor: 'ok', txt: `Cadastro: ${S.prod.total} peças` + (S.prodBruto && Array.isArray(S.prodBruto.cron) ? ` · cronograma ${S.prodBruto.cron.length} produtos` : '') };
+    return { cor: 'erro', txt: 'Cadastro: não carregado' };
+  }
   function statusHtml() {
-    const od = S.carregandoOD ? `OneDrive: lendo… ${S.progresso || ''}` :
-      S.cat ? `OneDrive ${dataHora(S.odEm)} · ${S.cat.docs.length} pranchas · ${S.cat.modulos.size} módulos` : 'OneDrive: não carregado';
-    const pr = S.carregandoProd ? 'Cadastro: lendo…' : S.prod ? `Cadastro: ${S.prod.total} peças` : 'Cadastro: não carregado';
-    return `<span>${esc(od)}</span><span>·</span><span>${esc(pr)}</span><button data-acao="atualizar" aria-label="Atualizar">Atualizar</button>`;
+    const o = estadoOD(), p = estadoProd();
+    return `<div class="st-l"><span class="pt ${o.cor}"></span><span>${esc(o.txt)}</span></div>
+      <div class="st-l"><span class="pt ${p.cor}"></span><span>${esc(p.txt)}</span></div>
+      <button class="st-btn" data-acao="atualizar">${ic('atualizar', 14)} Atualizar</button>`;
   }
-  function renderStatus() { const s = $('#status'); if (s) s.innerHTML = statusHtml(); }
-
-  function chipsFiltro() {
-    const raios = S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
-    const tipos = S.cat ? [...new Set(S.cat.docs.map(d => d.tipo))].sort((a, b) => T[a].ordem - T[b].ordem) : [];
-    if (!raios.length) return '';
-    return `<div class="filtros">
-        <label class="campo"><span>Raio</span><select data-fraio aria-label="Raio">
-          <option value="">Todos os raios</option>
-          ${raios.map(r => `<option value="${esc(r.raio)}" ${S.raio === r.raio ? 'selected' : ''}>Raio ${esc(r.raio)} · ${esc(r.nome)}</option>`).join('')}
-        </select></label>
-        <label class="campo"><span>Tipo de prancha</span><select data-ftipo aria-label="Tipo de prancha">
-          <option value="">Todos os tipos</option>
-          ${tipos.map(t => `<option value="${t}" ${S.tipo === t ? 'selected' : ''}>${esc(T[t].nome)}</option>`).join('')}
-        </select></label>
-      </div>`;
+  function renderStatus() {
+    const s = $('#status'); if (s) s.innerHTML = statusHtml();
+    const i = $('#status-ini'); if (i) i.innerHTML = statusHtml();
   }
 
+  /* ───────── telas ───────── */
   function telaInicio() {
-    let h = avisos() + chipsFiltro();
-    const raioOk = r => !S.raio || r === S.raio;
-    if (S.tipo && S.cat) {
-      const docs = S.cat.docs.filter(d => d.tipo === S.tipo && raioOk(d.raio));
-      h += `<div class="bloco"><h2>${esc(T[S.tipo].nome)} <span class="n">${docs.filter(d => d.ultima).length}</span></h2>${listaDocs(docs, 'tipo:' + S.tipo + S.raio, 80)}</div>`;
-      return h;
+    const H = S._hoje, mods = modulosConhecidos();
+    let h = cab('Visão geral', `${esc(C.OBRA)} · projetos do OneDrive`) + avisos();
+    const kpi = (n, rot, href) => `<a class="kpi" href="${href}"><b>${n == null ? '—' : n}</b><span>${rot}</span></a>`;
+    h += `<div class="kpis">${kpi(S.cat ? S.cat.raios.size : null, 'Raios no projeto', '#/projetos')}${kpi(S.cat || S.prod ? mods.length : null, 'Módulos', '#/modulos')}
+      ${kpi(S.cat ? S.cat.docs.filter(d => d.ultima).length : null, 'Pranchas (revisão atual)', '#/docs')}${kpi(S.prod ? S.prod.total : null, 'Peças cadastradas', '#/modulos')}</div>`;
+    if (S.prodBruto && Array.isArray(S.prodBruto.cron)) {
+      const lista = [...H.keys()].sort(ordemMod);
+      h += `<section class="bloco bloco-hoje"><div class="bl-cab"><h2>Em execução hoje <span class="n">cronograma da produção</span></h2>${lista.length ? '<a class="lnk" href="#/modulos?sit=hoje">Ver em módulos</a>' : ''}</div>
+        ${lista.length ? `<div class="hoje-faixa">${lista.map(c => { const i = infoModulo(c), x = H.get(c); return `<a class="hcard" href="#/m/${encodeURIComponent(c)}"><span class="selo">HOJE · até ${esc(x.ateTxt)}</span><b>${esc(c)}</b><small>${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças'}</small></a>`; }).join('')}</div>`
+          : '<div class="vazio">Nenhum módulo em execução hoje no cronograma.</div>'}</section>`;
     }
-    const mods = modulosConhecidos();
-    const H = modsHoje();
-    const hoje = mods.filter(c => H.has(c) && raioOk(infoModulo(c).raio));
-    if (hoje.length) h += `<div class="bloco bloco-hoje"><h2>Em execução hoje <span class="n">${hoje.length} módulo(s) · cronograma da produção</span></h2>
-        <div class="grade-mod">${hoje.map(c => cartaoMod(infoModulo(c), H)).join('')}</div></div>`;
-    const porRaio = new Map();
-    mods.forEach(c => { const i = infoModulo(c); const r = i.raio || '—'; if (!raioOk(i.raio)) return; if (!porRaio.has(r)) porRaio.set(r, { nome: i.raioNome, lista: [] }); porRaio.get(r).lista.push(i); });
-    [...porRaio.keys()].sort().forEach(r => {
-      const g = porRaio.get(r);
-      const doRaio = S.cat && S.cat.raios.get(r) ? S.cat.raios.get(r).docs.map(doc) : [];
-      h += `<div class="bloco"><h2>${r === '—' ? 'Sem raio identificado' : 'Raio ' + esc(r) + ' · ' + esc(g.nome || '')} <span class="n">${g.lista.length} módulos</span></h2>
-        <div class="grade-mod">${g.lista.map(i => cartaoMod(i, H)).join('')}</div>
-        ${doRaio.length ? `<h3>Documentos do raio</h3>${listaDocs(doRaio, 'raio:' + r, 6)}` : ''}</div>`;
-    });
-    if (S.cat && S.cat.geral.length && !S.raio) h += `<div class="bloco"><h2>Geral <span class="n">${S.cat.geral.length}</span></h2>${listaDocs(S.cat.geral.map(doc), 'geral', 10)}</div>`;
-    if (!mods.length && !S.carregandoOD && !S.carregandoProd) h += '<div class="vazio">Nada carregado ainda.</div>';
+    const rec = S.cat ? S.recentes.map(doc).filter(Boolean).slice(0, 6) : [];
+    h += `<div class="duas">
+      <section class="bloco"><h2>Últimos documentos abertos</h2>${rec.length ? `<div class="lista">${rec.map(d => linhaDoc(d, { hist: false })).join('')}</div>` : '<div class="vazio">As pranchas que você abrir aparecem aqui.</div>'}</section>
+      <section class="bloco"><div class="bl-cab"><h2>Atualizações recentes</h2><a class="lnk" href="#/revisoes">Histórico</a></div>${atualizacoes(7)}</section></div>`;
+    const favs = [...S.favs].sort(ordemMod);
+    h += `<div class="duas">
+      <section class="bloco"><div class="bl-cab"><h2>Favoritos</h2>${favs.length ? '<a class="lnk" href="#/favoritos">Ver todos</a>' : ''}</div>${favs.length ? `<div class="fav-chips">${favs.map(c => `<a class="fchip" href="#/m/${encodeURIComponent(c)}">★ ${esc(c)}</a>`).join('')}</div>` : '<div class="vazio">Toque na estrela de um módulo para guardar aqui.</div>'}</section>
+      <section class="bloco"><h2>Sincronização</h2><div class="status-bloco" id="status-ini">${statusHtml()}</div></section></div>`;
     return h;
   }
 
-  function telaBusca(q) {
-    const k = chaveBusca(q);
-    if (!k) return telaInicio();
-    let h = avisos() + chipsFiltro();
-    const raioOk = r => !S.raio || r === S.raio;
-    // atalho: OP lida/digitada
-    const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
-    if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
-    const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k) && raioOk(infoModulo(c).raio));
-    if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mod">${(H => mods.slice(0, 60).map(c => cartaoMod(infoModulo(c), H)).join(''))(modsHoje())}</div></div>`;
-    if (S.prod) {
-      const pecas = [...S.prod.porId.values()].filter(p => [p.id_peca, p.nome_peca, p.serial].some(v => chaveBusca(v).includes(k)));
-      if (pecas.length) {
-        const lim = S.mais.buscaPecas ? pecas.length : 30;
-        h += `<div class="bloco"><h2>Peças do cadastro <span class="n">${pecas.length}</span></h2><div class="lista">${pecas.slice(0, lim).map(p => itemPeca(p)).join('')}</div>${pecas.length > lim ? `<button class="mostrar" data-mais="buscaPecas">Mostrar mais ${pecas.length - lim}</button>` : ''}</div>`;
-      }
-    }
-    if (S.cat) {
-      const docs = S.cat.docs.filter(d => (!S.tipo || d.tipo === S.tipo) && raioOk(d.raio) &&
-        (chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)) || d.modulos.some(x => chaveBusca(x).includes(k))));
-      if (docs.length) h += `<div class="bloco"><h2>Pranchas <span class="n">${docs.filter(d => d.ultima).length}</span></h2>${listaDocs(docs, 'busca:' + k, 40)}</div>`;
-    }
-    if (h === avisos() + chipsFiltro()) h += `<div class="vazio">Nada encontrado para “${esc(q)}”.</div>`;
+  // o que mudou por último no OneDrive (data do arquivo); só dados reais
+  function atualizacoes(n, chave) {
+    if (!S.cat) return vazioOD();
+    const todas = S.cat.docs.filter(d => d.ultima && d.data).sort((a, b) => b.data.localeCompare(a.data));
+    const lista = chave && S.mais[chave] ? todas.slice(0, n * 4) : todas.slice(0, n);
+    let h = `<div class="atu">${lista.map(d => {
+      const ant = revisoesDe(d).find(r => r !== d && !r.ultima);
+      return `<div class="atu-l" role="link" tabindex="0" data-ver="${esc(d.id)}" data-doc="${esc(d.id)}"><span class="ponto ${ant ? 'rev' : 'novo'}"></span>
+        <div class="tx"><div class="nm">${esc(ondeDoc(d))} · ${esc(T[d.tipo].nome)} ${esc(d.revTxt)}${ant ? ' substitui ' + esc(ant.revTxt) : ''}</div>
+        <div class="sub">${esc(quando(d.data))} · ${esc(d.nome)}</div></div></div>`;
+    }).join('')}</div>`;
+    if (chave && !S.mais[chave] && todas.length > n) h += `<button class="mostrar" data-mais="${esc(chave)}">Mostrar mais</button>`;
     return h;
+  }
+
+  function telaProjetos() {
+    const H = S._hoje;
+    let h = cab('Projetos', `${esc(C.OBRA)}${S.cat ? ' · ' + S.cat.raios.size + ' raios' : ''}`) + avisos();
+    if (!S.cat) return h + `<div class="bloco">${vazioOD()}</div>`;
+    h += `<section class="bloco proj"><div class="rot">PROJETO</div><div class="proj-nome">${esc(C.OBRA)}</div>
+      <div class="sub">Pasta do OneDrive · lida em ${esc(dataHora(S.odEm))} · ${S.cat.docs.filter(d => d.ultima).length} pranchas</div>
+      ${S.raiz && S.raiz.webUrl ? `<div class="btns" style="margin-top:10px"><button class="btn sec" data-abrir="${esc(S.raiz.webUrl)}">Abrir a pasta no OneDrive</button></div>` : ''}</section>`;
+    const mods = modulosConhecidos();
+    h += `<div class="grade-raios">${raiosOrdenados().map(r => {
+      const ms = mods.filter(c => infoModulo(c).raio === r.raio);
+      const nd = S.cat.docs.filter(d => d.ultima && d.raio === r.raio).length;
+      const nh = ms.filter(c => H.has(c)).length;
+      const nr = r.docs.map(doc).filter(d => d && d.ultima).length;
+      return `<section class="bloco rcard"><h2>Raio ${esc(r.raio)} · ${esc(r.nome)}</h2>
+        <div class="rc-num"><span><b>${ms.length}</b> módulos</span><span><b>${nd}</b> pranchas</span><span><b class="az">${nh}</b> hoje</span></div>
+        <div class="btns"><a class="btn" href="#/modulos?raio=${encodeURIComponent(r.raio)}">Ver módulos</a>
+          <a class="btn sec" href="#/docs?raio=${encodeURIComponent(r.raio)}&escopo=raio">Documentos do raio (${nr})</a></div></section>`;
+    }).join('')}</div>`;
+    if (S.cat.geral.length) h += `<section class="bloco rcard"><h2>Geral <span class="n">sem raio nem módulo no nome</span></h2>
+      <div class="btns"><a class="btn sec" href="#/docs?raio=geral">Ver ${S.cat.geral.map(doc).filter(d => d && d.ultima).length} documento(s)</a></div></section>`;
+    return h;
+  }
+
+  function telaModulos() {
+    const f = S.fm, H = S._hoje;
+    let h = cab('Módulos', `${esc(C.OBRA)} · em execução hoje ficam destacados e primeiro`) + avisos();
+    const raios = raiosOrdenados();
+    h += `<div class="filtros f4">
+      ${filtro('fm.raio', 'Raio', [['', 'Todos os raios'], ...raios.map(r => [r.raio, `Raio ${r.raio} · ${r.nome}`])], f.raio)}
+      ${filtro('fm.doc', 'Documento', [['', 'Todos'], ['ARQ', 'Com arquitetônico (3D)'], ['HID', 'Com hidrossanitário'], ['ELE', 'Com elétrico'], ['falta', 'Faltando ARQ, HID ou ELE']], f.doc)}
+      ${filtro('fm.sit', 'Situação', [['', 'Todos'], ['hoje', 'Em execução hoje'], ['fav', 'Favoritos'], ['compecas', 'Com peças cadastradas'], ['sempecas', 'Sem peças cadastradas']], f.sit)}
+      ${filtro('fm.ordem', 'Ordenar', [['codigo', 'Código'], ['pranchas', 'Mais pranchas'], ['recente', 'Atualizado por último']], f.ordem)}</div>`;
+    const lista = modulosConhecidos().map(infoModulo).filter(i => {
+      if (f.raio && i.raio !== f.raio) return false;
+      if (f.doc === 'falta' && ['ARQ', 'HID', 'ELE'].every(t => i.tem.has(t))) return false;
+      if (['ARQ', 'HID', 'ELE'].includes(f.doc) && !i.tem.has(f.doc)) return false;
+      if (f.sit === 'hoje' && !H.has(i.codigo)) return false;
+      if (f.sit === 'fav' && !S.favs.has(i.codigo)) return false;
+      if (f.sit === 'sempecas' && i.nPecas) return false;
+      if (f.sit === 'compecas' && !i.nPecas) return false;
+      return true;
+    });
+    const ord = {
+      codigo: (a, b) => ordemMod(a.codigo, b.codigo),
+      pranchas: (a, b) => (b.ultimas.length - a.ultimas.length) || ordemMod(a.codigo, b.codigo),
+      recente: (a, b) => String(b.ultimaData).localeCompare(String(a.ultimaData)) || ordemMod(a.codigo, b.codigo)
+    }[f.ordem] || ((a, b) => ordemMod(a.codigo, b.codigo));
+    const ordenar = l => l.sort((a, b) => (H.has(b.codigo) - H.has(a.codigo)) || ord(a, b));
+    const nHoje = lista.filter(i => H.has(i.codigo)).length;
+    h += `<div class="resumo">${lista.length} módulo(s)${nHoje ? ` · <b>${nHoje} em execução hoje</b>` : ''}${S.cat ? '' : ' · lista do OneDrive não carregada'}</div>`;
+    if (!lista.length) return h + '<div class="bloco"><div class="vazio">Nenhum módulo com esses filtros.</div></div>';
+    if (!f.raio && f.ordem === 'codigo') {
+      const grupos = new Map();
+      lista.forEach(i => { const r = i.raio || '—'; if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(i); });
+      [...grupos.keys()].sort().forEach(r => {
+        const g = ordenar(grupos.get(r)), nome = r === '—' ? 'Sem raio identificado' : `Raio ${esc(r)} · ${esc((S.cat && S.cat.raios.get(r) || {}).nome || g[0].raioNome || '')}`;
+        h += `<section class="bloco"><h2>${nome} <span class="n">${g.length} módulos</span></h2><div class="grade-mc">${g.map(cartaoMod).join('')}</div></section>`;
+      });
+    } else h += `<section class="bloco"><div class="grade-mc">${ordenar(lista).map(cartaoMod).join('')}</div></section>`;
+    return h;
+  }
+
+  function telaDocs() {
+    const f = S.fd;
+    let h = cab('Documentos', 'Todas as pranchas do OneDrive, por categoria') + avisos();
+    if (!S.cat) return h + `<div class="bloco">${vazioOD()}</div>`;
+    const tipos = [...new Set(S.cat.docs.map(d => d.tipo))].sort(ordemTipo);
+    h += `<div class="filtros f6">
+      ${campoTexto('fd.q', 'Buscar', f.q, 'nome, módulo ou painel', 'f-docq')}
+      ${filtro('fd.raio', 'Raio', [['', 'Todos os raios'], ...raiosOrdenados().map(r => [r.raio, `Raio ${r.raio} · ${r.nome}`]), ['geral', 'Geral (sem raio)']], f.raio)}
+      ${filtro('fd.escopo', 'Abrangência', [['', 'Tudo'], ['modulo', 'Pranchas de módulo'], ['raio', 'Documentos do raio']], f.escopo)}
+      ${filtro('fd.cat', 'Categoria', [['', 'Todas'], ...tipos.map(t => [t, T[t].nome])], f.cat)}
+      ${filtro('fd.rev', 'Revisão', [['atuais', 'Só a revisão atual'], ['todas', 'Atual + antigas']], f.rev)}
+      ${filtro('fd.ordem', 'Ordenar', [['data', 'Mais recentes'], ['nome', 'Nome'], ['modulo', 'Módulo']], f.ordem)}</div>`;
+    const k = chaveBusca(f.q);
+    const docs = S.cat.docs.filter(d => {
+      if (f.rev !== 'todas' && !d.ultima) return false;
+      if (f.raio === 'geral' && (d.raio || d.modulos.length)) return false;
+      if (f.raio && f.raio !== 'geral' && d.raio !== f.raio && !(!d.raio && d.modulos.some(c => infoModulo(c).raio === f.raio))) return false;
+      if (f.escopo === 'modulo' && !d.modulos.length) return false;
+      if (f.escopo === 'raio' && d.modulos.length) return false;
+      if (f.cat && d.tipo !== f.cat) return false;
+      if (k && !(chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)) || d.modulos.some(x => chaveBusca(x).includes(k)))) return false;
+      return true;
+    });
+    const ordenar = {
+      data: (a, b) => String(b.data).localeCompare(String(a.data)),
+      nome: (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }),
+      modulo: (a, b) => ordemMod(a.modulos[0] || 'ZZ', b.modulos[0] || 'ZZ') || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true })
+    }[f.ordem];
+    const antigasOcultas = f.rev === 'todas' ? 0 : S.cat.docs.length - S.cat.docs.filter(d => d.ultima).length;
+    h += `<div class="resumo">${docs.length} documento(s)${antigasOcultas ? ` · ${antigasOcultas} revisões antigas escondidas (veja pelo relógio de cada prancha)` : ''}</div>`;
+    if (!docs.length) return h + '<div class="bloco"><div class="vazio">Nenhum documento com esses filtros.</div></div>';
+    const chave = 'docs:' + [f.q, f.raio, f.escopo, f.cat, f.rev, f.ordem].join('|');
+    h += `<section class="bloco"><div class="lista-cab"><span>Nome</span><span>Módulo</span><span>Data</span><span>Tamanho</span><span>Revisão</span></div>${porTipo(docs, chave, { ordenar, tabela: true, limite: 30 })}</section>`;
+    return h;
+  }
+
+  function telaRevisoes() {
+    let h = cab('Histórico de revisões', 'O que mudou na pasta do OneDrive') + avisos();
+    if (!S.cat) return h + `<div class="bloco">${vazioOD()}</div>`;
+    h += `<section class="bloco"><h2>Atualizações recentes</h2>${atualizacoes(10, 'rev-atu')}</section>`;
+    const grupos = [...S.cat.porCodigo.values()].filter(l => l.length > 1).map(l => l.find(d => d.ultima) || l[0])
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)));
+    const lim = S.mais.revTab ? grupos.length : 40;
+    h += `<section class="bloco"><h2>Documentos com mais de uma revisão <span class="n">${grupos.length}</span></h2>
+      <div class="rv-cab"><span>Documento</span><span>Módulo</span><span>Atual</span><span>Anteriores</span><span>Alterado</span></div>
+      <div class="rv">${grupos.slice(0, lim).map(d => `<div class="rv-l" role="link" tabindex="0" data-ver="${esc(d.id)}" data-doc="${esc(d.id)}">
+        <span class="rv-nome">${esc(d.nome)}</span><span class="rv-mod">${esc(ondeDoc(d))}</span><span class="rv-at">${esc(d.revTxt)}</span>
+        <span class="rv-ant">${esc(revisoesDe(d).filter(r => r !== d).map(r => r.revTxt).join(', '))}</span><span class="rv-data">${esc(soData(d.data))}</span></div>`).join('')}</div>
+      ${grupos.length > lim ? `<button class="mostrar" data-mais="revTab">Mostrar mais ${grupos.length - lim}</button>` : ''}</section>`;
+    return h;
+  }
+
+  function telaFavoritos() {
+    const favs = [...S.favs].sort(ordemMod);
+    let h = cab('Favoritos', 'Módulos marcados com a estrela') + avisos();
+    h += favs.length ? `<section class="bloco"><div class="grade-mc">${favs.map(c => cartaoMod(infoModulo(c))).join('')}</div></section>`
+      : '<div class="bloco"><div class="vazio">Toque na estrela de um módulo (em Módulos ou dentro do módulo) para guardar aqui.</div></div>';
+    return h;
+  }
+
+  function telaMais() {
+    const itens = [['#/revisoes', 'Histórico de revisões', 'historico'], ['#/favoritos', 'Favoritos', 'favoritos'], ['#/ler', 'Ler etiqueta', 'camera'],
+      ['#/etiquetas', 'Etiquetas', 'etiqueta'], ['#/config', 'Configurações', 'engrenagem']];
+    return cab('Mais', '') + `<section class="bloco menu-mais">${itens.map(([href, rot, icone]) => `<a href="${href}">${ic(icone, 20)}<span>${rot}</span><b>›</b></a>`).join('')}</section>
+      <section class="bloco"><h2>Sincronização</h2><div class="status-bloco" id="status-ini">${statusHtml()}</div></section>`;
   }
 
   function telaModulo(cod, realcePeca) {
     cod = P.normModulo(cod) || cod;
-    const i = infoModulo(cod);
-    const hj = modsHoje().get(cod);
-    let h = `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>Módulo ${esc(cod)}</h1>
-      <div class="sub">${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') : ''}</div>
-      ${hj ? `<span class="selo-hoje">Em execução hoje · até ${esc(hj.ateTxt)}</span>` : ''}</div></div>`;
-    h += avisos();
+    if (S.fmodCod !== cod) { S.fmod = { q: '', cat: '', rev: 'atuais' }; S.fmodCod = cod; }
+    const i = infoModulo(cod), hj = S._hoje.get(cod), fav = S.favs.has(cod), f = S.fmod;
     const irmaos = i.m ? [...i.m.irmaos].sort(ordemMod) : [];
+    let h = cab(esc(cod), `${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') + ' · ' : ''}${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}`, {
+      voltar: true,
+      selo: hj ? `<span class="selo-hoje">Em execução hoje · até ${esc(hj.ateTxt)}</span>` : '',
+      acoes: `<button class="btn sec bfav${fav ? ' on' : ''}" data-fav="${esc(cod)}" aria-pressed="${fav}">★<span class="sem-cel"> Favorito</span></button>
+        <a class="btn sec" href="#/etiquetas?m=${encodeURIComponent(cod)}">${ic('etiqueta', 18)}<span class="sem-cel"> Etiqueta</span></a>`
+    });
+    h += avisos();
+    if (irmaos.length) h += `<div class="irmaos">${irmaos.map(x => `<a class="fchip" href="#/m/${encodeURIComponent(x)}">Mesma parede: ${esc(x)}</a>`).join('')}</div>`;
     const diverge = i.docs.filter(d => d.pastaDiverge);
-    h += `<div class="btns" style="margin-bottom:12px">
-      <a class="btn sec" href="#/etiquetas?m=${encodeURIComponent(cod)}">${ICONES.etiqueta.replace('<svg', '<svg width="18" height="18"')} Etiqueta do módulo</a>
-      ${irmaos.map(x => `<a class="btn sec" href="#/m/${encodeURIComponent(x)}">Mesma parede: ${esc(x)}</a>`).join('')}</div>`;
     if (diverge.length) h += `<div class="aviso">${diverge.length} prancha(s) deste módulo estão numa pasta com outro código (pasta ≠ nome do arquivo). Conferir com o projetista.</div>`;
 
-    // peça lida no leitor
     const pLida = realcePeca && pecaPorId(realcePeca);
     if (pLida) h += `<div class="bloco"><h2>Peça lida</h2><div class="lista">${itemPeca(pLida, true)}</div></div>`;
 
-    // pranchas do módulo primeiro (Arquitetônico 3D, Hidrossanitário, Elétrico…), depois os documentos do raio
-    h += `<div class="bloco"><h2>Pranchas do módulo <span class="n">${i.docs.filter(d => d.ultima).length}</span></h2>`;
-    h += S.cat ? (i.docs.length ? porTipo(i.docs, 'mod:' + cod) : '<div class="vazio">Nenhuma prancha com este código no nome.</div>')
-      : `<div class="vazio">${S.carregandoOD ? 'Lendo o OneDrive…' : 'Entre com a conta Microsoft para ver as pranchas.'}</div>`;
-    h += '</div>';
-    const doRaio = S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc) : [];
-    if (doRaio.length) h += `<div class="bloco"><h2>Documentos do raio ${esc(i.raio)} <span class="n">${doRaio.filter(d => d.ultima).length}</span></h2>${porTipo(doRaio, 'mraio:' + i.raio)}</div>`;
+    // filtros do módulo
+    const tiposMod = [...new Set(i.ultimas.map(d => d.tipo))].sort(ordemTipo);
+    const conta = t => i.ultimas.filter(d => d.tipo === t).length;
+    h += `<div class="filtros f3">${campoTexto('fmod.q', 'Buscar neste módulo', f.q, 'nome do arquivo ou painel', 'f-modq')}
+      ${filtro('fmod.cat', 'Categoria', [['', 'Todas'], ...tiposMod.map(t => [t, `${T[t].nome} (${conta(t)})`])], f.cat)}
+      ${filtro('fmod.rev', 'Revisão', [['atuais', 'Só a revisão atual'], ['todas', 'Atual + antigas']], f.rev)}</div>`;
+    const k = chaveBusca(f.q);
+    const docs = i.docs.filter(d => (f.rev === 'todas' || d.ultima) && (!f.cat || d.tipo === f.cat) &&
+      (!k || chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k))));
+    const lateral = `<aside class="cats" aria-label="Categorias"><div class="rot">CATEGORIAS</div>
+      ${[['', 'Todas', i.ultimas.length], ...tiposMod.map(t => [t, T[t].nome, conta(t)])].map(([t, rot, n]) => `<button class="cat${f.cat === t ? ' on' : ''}" data-fcat="${t}"><span>${esc(rot)}</span><span class="n">${n}</span></button>`).join('')}</aside>`;
+    h += `<div class="mod-corpo">${S.cat && i.ultimas.length ? lateral : ''}<div class="mod-docs">`;
+    h += `<section class="bloco"><h2>Pranchas do módulo <span class="n">${docs.filter(d => d.ultima).length}</span></h2>`;
+    h += !S.cat ? vazioOD() : !i.docs.length ? '<div class="vazio">Nenhuma prancha com este código no nome.</div>'
+      : docs.length ? porTipo(docs, 'mod:' + cod) : '<div class="vazio">Nenhuma prancha com esse filtro neste módulo.</div>';
+    h += '</section>';
+    const doRaio = S.cat && i.raio && S.cat.raios.get(i.raio) ? S.cat.raios.get(i.raio).docs.map(doc).filter(d => d && (f.rev === 'todas' || d.ultima)) : [];
+    if (doRaio.length) h += `<section class="bloco"><h2>Documentos do raio ${esc(i.raio)} <span class="n">${doRaio.filter(d => d.ultima).length}</span></h2>${porTipo(doRaio, 'mraio:' + i.raio)}</section>`;
 
     // componentes (cadastro): no fim, fechados; abrem sozinhos quando veio de uma peça lida
     const aberto = S.compAberto.has(cod) || !!pLida;
@@ -268,15 +478,14 @@
       h += `<h3>${esc(pr.id_produto)}${pr.nome_produto ? ' · ' + esc(pr.nome_produto) : ''}${pr.data_programada ? ' · programado ' + esc(pr.data_programada) : ''}</h3>
         <div class="lista">${pr.pecas.map(p => itemPeca(p, realcePeca && P.norm(p.id_peca) === P.norm(realcePeca))).join('')}</div>`;
     });
-    h += '</details>';
+    h += '</details></div></div>';
     return h;
   }
 
   function telaPeca(id) {
     const p = pecaPorId(id);
-    let h = `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>${esc(p ? (p.nome_peca || id) : id)}</h1><div class="sub">${esc(id)}</div></div></div>`;
-    h += avisos();
-    if (!p) return h + `<div class="vazio">${S.carregandoProd ? 'Lendo o cadastro…' : 'Peça não encontrada no cadastro.'}</div>`;
+    let h = cab(esc(p ? (p.nome_peca || id) : id), esc(id), { voltar: true }) + avisos();
+    if (!p) return h + `<div class="bloco"><div class="vazio">${S.carregandoProd ? 'Lendo o cadastro…' : 'Peça não encontrada no cadastro.'}</div></div>`;
     const { modulo, idProduto, pr } = contextoPeca(p);
     const linha = (r, v) => v ? `<div class="item" style="cursor:default"><div class="tx"><div class="sub">${r}</div><div class="nm">${v}</div></div></div>` : '';
     h += `<div class="bloco"><div class="lista">
@@ -289,14 +498,39 @@
       <div class="btns" style="margin-top:10px">${modulo ? `<a class="btn" href="#/m/${encodeURIComponent(modulo)}?peca=${encodeURIComponent(p.id_peca)}">Todos os componentes do módulo</a>` : ''}
       ${p.serial ? `<a class="btn sec" href="#/etiquetas?p=${encodeURIComponent(p.id_peca)}">Etiqueta da peça</a>` : ''}</div></div>`;
     h += `<div class="bloco"><h2>Pranchas desta peça <span class="n">${pr.como === 'painel' ? 'pelo código ' + esc(pr.chave) : pr.como === 'tipo' ? 'pelo tipo ' + esc(pr.chave) : ''}</span></h2>`;
-    h += !S.cat ? '<div class="vazio">Entre com a conta Microsoft para ver as pranchas.</div>'
+    h += !S.cat ? vazioOD()
       : pr.docs.length ? listaDocs(ultimasPrimeiro(pr.docs), 'peca:' + id) : '<div class="vazio">Nenhuma prancha ligada a esta peça pelo nome do arquivo. Veja as pranchas do módulo.</div>';
     return h + '</div>';
   }
 
+  function telaBusca(q) {
+    const k = chaveBusca(q);
+    if (!k) return telaInicio();
+    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, peças, OP e pranchas', { voltar: true }) + avisos();
+    const antes = h;
+    const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
+    if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
+    const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k));
+    if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mc">${mods.slice(0, 60).map(c => cartaoMod(infoModulo(c))).join('')}</div></div>`;
+    if (S.prod) {
+      const pecas = [...S.prod.porId.values()].filter(p => [p.id_peca, p.nome_peca, p.serial].some(v => chaveBusca(v).includes(k)));
+      if (pecas.length) {
+        const lim = S.mais.buscaPecas ? pecas.length : 30;
+        h += `<div class="bloco"><h2>Peças do cadastro <span class="n">${pecas.length}</span></h2><div class="lista">${pecas.slice(0, lim).map(p => itemPeca(p)).join('')}</div>${pecas.length > lim ? `<button class="mostrar" data-mais="buscaPecas">Mostrar mais ${pecas.length - lim}</button>` : ''}</div>`;
+      }
+    }
+    if (S.cat) {
+      const docs = S.cat.docs.filter(d => d.ultima &&
+        (chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)) || d.modulos.some(x => chaveBusca(x).includes(k))));
+      if (docs.length) h += `<div class="bloco"><h2>Pranchas <span class="n">${docs.length}</span></h2>${porTipo(docs, 'busca:' + k, { limite: 20 })}</div>`;
+    }
+    if (h === antes) h += `<div class="bloco"><div class="vazio">Nada encontrado para “${esc(q)}”. Tente o código do módulo (MI-1-05), da peça ou a OP.</div></div>`;
+    return h;
+  }
+
   function telaLeitor() {
-    return `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>Ler etiqueta</h1><div class="sub">Código de barras da peça (OP), etiqueta de módulo ou QR</div></div></div>
-      ${avisos()}<div class="bloco"><div id="reader"></div>
+    return cab('Ler etiqueta', 'Código de barras da peça (OP), etiqueta de módulo ou QR', { voltar: true }) + avisos() +
+      `<div class="bloco"><div id="reader"></div>
       <form class="manual" data-form="manual"><input id="manual" placeholder="Ou digite: OP, MI-1-05, E-A01-MI04" autocomplete="off" inputmode="text"><button class="btn">Ir</button></form>
       <div id="leituras" class="sub" style="margin-top:8px"></div></div>`;
   }
@@ -324,7 +558,7 @@
   function telaEtiquetas(params) {
     if (params.get('m')) { SEL.aba = 'mod'; SEL.mods = new Set([P.normModulo(params.get('m')) || params.get('m')]); }
     if (params.get('p')) { SEL.aba = 'peca'; SEL.pecas = new Set([params.get('p')]); SEL.filtro = ''; }
-    let h = `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>Etiquetas</h1><div class="sub">100 × 50 mm · mesma impressora do app de produção</div></div></div>`;
+    let h = cab('Etiquetas', '100 × 50 mm · mesma impressora do app de produção', { voltar: true });
     h += `<div class="chips"><button class="chip ${SEL.aba === 'mod' ? 'on' : ''}" data-aba="mod">Módulos</button><button class="chip ${SEL.aba === 'peca' ? 'on' : ''}" data-aba="peca">Peças (igual ao app de produção)</button></div>`;
     h += `<div class="bloco"><label class="campo"><span>Filtrar</span><input id="etq-filtro" value="${esc(SEL.filtro)}" placeholder="${SEL.aba === 'mod' ? 'ex.: MI-1, CL-1-1' : 'módulo, nome, ID ou OP'}"></label>`;
     let lista = [];
@@ -332,7 +566,7 @@
     if (SEL.aba === 'mod') {
       lista = modulosConhecidos().filter(c => !k || chaveBusca(c).includes(k));
       h += `<div class="btns"><button class="btn sec" data-acao="etq-todos">Marcar ${lista.length} visíveis</button><button class="btn sec" data-acao="etq-nenhum">Desmarcar</button>
-        <button class="btn" data-acao="etq-imprimir">${ICONES.etiqueta.replace('<svg', '<svg width="18" height="18"')} Imprimir ${SEL.mods.size}</button></div>`;
+        <button class="btn" data-acao="etq-imprimir">${ic('etiqueta', 18)} Imprimir ${SEL.mods.size}</button></div>`;
       const primeiro = [...SEL.mods][0];
       if (primeiro) h += `<h3>Prévia</h3><div class="etq-prev">${VP_ETQ.previa(VP_ETQ.htmlModulo(infoModulo(primeiro)))}</div>`;
       h += `<div class="lista sel-lista" style="margin-top:8px">${lista.slice(0, 300).map(c => { const i = infoModulo(c); return `<label class="item"><input type="checkbox" data-selmod="${esc(c)}" ${SEL.mods.has(c) ? 'checked' : ''}><div class="tx"><div class="nm">${esc(c)}</div><div class="sub">${i.raio ? 'Raio ' + esc(i.raio) : ''} · ${i.nPecas} peça(s)</div></div></label>`; }).join('')}</div>`;
@@ -341,7 +575,7 @@
       lista = todas.filter(p => !k || [p.id_peca, p.nome_peca, p.serial, p.produto].some(v => chaveBusca(v).includes(k)));
       if (!S.prod) h += '<div class="vazio">Cadastro de peças ainda não carregou.</div>';
       h += `<div class="btns"><button class="btn sec" data-acao="etq-todos">Marcar visíveis com OP</button><button class="btn sec" data-acao="etq-nenhum">Desmarcar</button>
-        <button class="btn" data-acao="etq-imprimir">${ICONES.etiqueta.replace('<svg', '<svg width="18" height="18"')} Imprimir ${SEL.pecas.size}</button></div>`;
+        <button class="btn" data-acao="etq-imprimir">${ic('etiqueta', 18)} Imprimir ${SEL.pecas.size}</button></div>`;
       const primeiro = [...SEL.pecas].map(pecaPorId).find(Boolean);
       if (primeiro) h += `<h3>Prévia</h3><div class="etq-prev">${VP_ETQ.previa(VP_ETQ.htmlPeca(primeiro))}</div>`;
       h += `<div class="lista sel-lista" style="margin-top:8px">${lista.slice(0, 300).map(p => `<label class="item"><input type="checkbox" data-selpeca="${esc(p.id_peca)}" ${SEL.pecas.has(p.id_peca) ? 'checked' : ''} ${p.serial ? '' : 'disabled'}><div class="tx"><div class="nm">${esc(p.nome_peca || p.id_peca)}</div><div class="sub">${esc(p.id_peca)} · ${p.serial ? 'OP ' + esc(p.serial) : 'sem OP (não gera código)'}</div></div></label>`).join('')}</div>`;
@@ -353,13 +587,13 @@
 
   function telaConfig() {
     const cid = VP_AUTH.clientId();
-    return `<div class="cab"><button class="voltar" data-acao="voltar" aria-label="Voltar">←</button><div><h1>Conta e atualização</h1><div class="sub">Versão ${esc(C.VERSAO)}</div></div></div>
-      ${avisos()}
+    return cab('Configurações', `Conta e atualização · versão ${esc(C.VERSAO)}`, { voltar: true }) + avisos() + `
       <div class="bloco"><h2>Conta Microsoft</h2>
         <div class="sub">${VP_AUTH.temSessao() ? 'Conectado neste aparelho.' : 'Não conectado neste aparelho.'}</div>
         <div class="btns" style="margin-top:8px">${VP_AUTH.temSessao() ? '<button class="btn sec" data-acao="sair">Sair</button>' : `<button class="btn" data-acao="entrar" ${cid ? '' : 'disabled'}>Entrar</button>`}
-          <button class="btn sec" data-acao="atualizar">${ICONES.atualizar.replace('<svg', '<svg width="18" height="18"')} Atualizar agora</button></div>
+          <button class="btn sec" data-acao="atualizar">${ic('atualizar', 18)} Atualizar agora</button></div>
         <div class="sub" style="margin-top:8px">Pasta lida: <code>${esc(C.PASTA)}</code></div></div>
+      <div class="bloco"><h2>Sincronização</h2><div class="status-bloco" id="status-ini">${statusHtml()}</div></div>
       <div class="bloco"><h2>Login Microsoft (uma vez)</h2>
         ${C.CLIENT_ID ? `<div class="sub">Client ID configurado no app.</div>` : `<label class="campo"><span>ID do aplicativo (cliente)</span><input id="cid" value="${esc(cid)}" placeholder="00000000-0000-0000-0000-000000000000"></label><button class="btn" data-acao="salvar-cid">Salvar neste aparelho</button>`}
         <ol class="passos">
@@ -368,9 +602,97 @@
           <li>URI de redirecionamento: plataforma <b>Aplicativo de página única (SPA)</b>, endereço <code>${esc(VP_AUTH.redirectUri())}</code></li>
           <li>Copiar o <b>ID do aplicativo (cliente)</b> e colar aqui.</li>
         </ol></div>
-      <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos, o cadastro e os PDFs já abertos ficam guardados aqui para abrir rápido e sem internet. Nada vai para o GitHub.</div>
+      <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos, o cadastro, os favoritos e os PDFs já abertos ficam guardados aqui para abrir rápido e sem internet. Nada vai para o GitHub.</div>
         <div class="sub" id="cache-pdf" style="margin-top:6px">PDFs guardados: calculando…</div>
         <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button><button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
+  }
+
+  /* ───────── navegação (lateral e barra de baixo) ───────── */
+  const NAV = [['inicio', '#/', 'Visão geral', 'inicio'], ['projetos', '#/projetos', 'Projetos', 'projetos'], ['modulos', '#/modulos', 'Módulos', 'modulos'],
+    ['docs', '#/docs', 'Documentos', 'docs'], ['revisoes', '#/revisoes', 'Histórico de revisões', 'historico'], ['favoritos', '#/favoritos', 'Favoritos', 'favoritos'],
+    ['ler', '#/ler', 'Ler etiqueta', 'camera'], ['etiquetas', '#/etiquetas', 'Etiquetas', 'etiqueta'], ['config', '#/config', 'Configurações', 'engrenagem']];
+  const NAV_BAIXO = [['inicio', '#/', 'Início', 'inicio'], ['projetos', '#/projetos', 'Projetos', 'projetos'], ['modulos', '#/modulos', 'Módulos', 'modulos'],
+    ['docs', '#/docs', 'Documentos', 'docs'], ['mais', '#/mais', 'Mais', 'mais']];
+  const grupoNav = tela => ({ m: 'modulos', p: 'modulos', busca: '' }[tela] ?? tela);
+  function montarNav() {
+    $('#lat-itens').innerHTML = NAV.map(([k, href, rot, icone]) => `<a class="nav" data-nav="${k}" href="${href}" title="${rot}">${ic(icone, 20)}<span>${rot}</span></a>`).join('');
+    $('#inferior').innerHTML = NAV_BAIXO.map(([k, href, rot, icone]) => `<a class="nav" data-nav="${k}" href="${href}">${ic(icone, 22)}<span>${rot}</span></a>`).join('');
+    $('#lat-alt').innerHTML = ic('menu', 20);
+    $('#btn-ler').innerHTML = ic('camera', 22);
+    $('#lupa').innerHTML = ic('lupa', 18);
+    $('#casca').classList.toggle('curta', S.menuCurto);
+    $('#lat-alt').addEventListener('click', () => {
+      if (window.innerWidth >= 1080) { S.menuCurto = !S.menuCurto; LS.gravar('vp_menu_curto', S.menuCurto); $('#casca').classList.toggle('curta', S.menuCurto); }
+      else $('#casca').classList.toggle('lat-aberta');
+      $('#lat-alt').setAttribute('aria-expanded', String(window.innerWidth >= 1080 ? !S.menuCurto : $('#casca').classList.contains('lat-aberta')));
+    });
+    $('#lat-fundo').addEventListener('click', () => $('#casca').classList.remove('lat-aberta'));
+  }
+  function marcarNav(tela) {
+    const g = grupoNav(tela);
+    const maisGrupo = ['revisoes', 'favoritos', 'ler', 'etiquetas', 'config', 'mais'];
+    document.querySelectorAll('#lat-itens .nav').forEach(a => { const on = a.dataset.nav === g; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+    document.querySelectorAll('#inferior .nav').forEach(a => { const on = a.dataset.nav === g || (a.dataset.nav === 'mais' && maisGrupo.includes(g)); a.classList.toggle('on', on); });
+    $('#casca').classList.remove('lat-aberta');
+  }
+
+  /* ───────── busca com sugestões ───────── */
+  function fecharSugest() { const s = $('#sugest'); if (s) s.hidden = true; const q = $('#q'); if (q) q.setAttribute('aria-expanded', 'false'); }
+  function sugestoes(q) {
+    const k = chaveBusca(q), g = [];
+    const lin = (sig, txt, sub, attr) => `<${attr.startsWith('href') ? 'a' : 'button'} class="sg" ${attr}><span class="sg-sig">${esc(sig)}</span><span class="sg-tx"><span class="nm">${esc(txt)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span></${attr.startsWith('href') ? 'a' : 'button'}>`;
+    if (!k) {
+      if (S.buscas.length) g.push(['PESQUISAS RECENTES', S.buscas.map(t => lin('⟲', t, '', `data-sq="${esc(t)}"`))]);
+      return g;
+    }
+    const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k)).slice(0, 5);
+    if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? ' · HOJE' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    if (S.prod) {
+      const pecas = [], op = S.prod.porSerial.get(String(q).trim().toUpperCase());
+      if (op) pecas.push(op);
+      for (const p of S.prod.porId.values()) { if (pecas.length >= 5) break; if (p !== op && [p.id_peca, p.nome_peca, p.serial].some(v => chaveBusca(v).includes(k))) pecas.push(p); }
+      if (pecas.length) g.push(['PEÇAS E OP', pecas.map(p => { const { modulo } = contextoPeca(p); return lin('OP', `${p.nome_peca || p.id_peca}`, `${P.basePeca(p.id_peca, p.produto)}${p.serial ? ' · OP ' + p.serial : ''}${modulo ? ' · ' + modulo : ''}`, `href="${modulo ? '#/m/' + encodeURIComponent(modulo) + '?peca=' + encodeURIComponent(p.id_peca) : '#/p/' + encodeURIComponent(p.id_peca)}"`); })]);
+    }
+    if (S.cat) {
+      const docs = [];
+      for (const d of S.cat.docs) { if (docs.length >= 6) break; if (d.ultima && (chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)))) docs.push(d); }
+      if (docs.length) g.push(['PRANCHAS', docs.map(d => lin(SIGLA[d.tipo] || '·', d.nome, `${T[d.tipo].nome} · ${ondeDoc(d)} · ${d.revTxt}`, `data-ver="${esc(d.id)}" data-sqsalva="1"`))]);
+    }
+    return g;
+  }
+  function mostrarSugest() {
+    const q = $('#q'), s = $('#sugest'); if (!q || !s) return;
+    const g = sugestoes(q.value);
+    const k = chaveBusca(q.value);
+    if (!g.length && !k) { fecharSugest(); return; }
+    s.innerHTML = g.map(([nome, itens]) => `<div class="sg-g">${nome}</div>${itens.join('')}`).join('') +
+      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), da peça ou a OP.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
+    s.hidden = false; q.setAttribute('aria-expanded', 'true');
+  }
+  function montarBusca() {
+    const q = $('#q'), s = $('#sugest');
+    let t = null;
+    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(mostrarSugest, 120); });
+    q.addEventListener('focus', mostrarSugest);
+    q.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { const v = q.value.trim(); if (v) { salvarBusca(v); fecharSugest(); q.blur(); location.hash = '#/busca?q=' + encodeURIComponent(v); } }
+      else if (e.key === 'Escape') { fecharSugest(); q.blur(); }
+      else if (e.key === 'ArrowDown') { const p = s.querySelector('.sg'); if (p && !s.hidden) { e.preventDefault(); p.focus(); } }
+    });
+    s.addEventListener('keydown', e => {
+      const itens = [...s.querySelectorAll('.sg')], i = itens.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' && i < itens.length - 1) { e.preventDefault(); itens[i + 1].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); i > 0 ? itens[i - 1].focus() : q.focus(); }
+      else if (e.key === 'Escape') { fecharSugest(); q.focus(); }
+    });
+    s.addEventListener('pointerdown', e => e.preventDefault());        // não tira o foco da busca ao tocar numa sugestão
+    s.addEventListener('click', e => {
+      const sq = e.target.closest('[data-sq]');
+      if (sq) { e.preventDefault(); q.value = sq.dataset.sq; salvarBusca(q.value); fecharSugest(); location.hash = '#/busca?q=' + encodeURIComponent(q.value); return; }
+      if (e.target.closest('.sg')) { salvarBusca(q.value); fecharSugest(); q.blur(); }
+    });
+    document.addEventListener('pointerdown', e => { if (!e.target.closest('#busca-caixa')) fecharSugest(); });
+    $('#limpar').addEventListener('click', () => { q.value = ''; fecharSugest(); if (location.hash.startsWith('#/busca')) location.hash = '#/'; q.focus(); });
   }
 
   /* ───────── roteamento ───────── */
@@ -379,31 +701,52 @@
     const [caminho, qs] = h.slice(1).split('?');
     return { partes: caminho.split('/').filter(Boolean).map(decodeURIComponent), params: new URLSearchParams(qs || '') };
   }
+  // filtros vindos do link (ex.: #/modulos?raio=01) entram no estado e saem do endereço
+  function filtrosDaUrl(grupo, params, campos) {
+    let mudou = false;
+    campos.forEach(c => { if (params.has(c)) { S[grupo][c] = params.get(c); mudou = true; } });
+    if (mudou) { LS.gravar(GUARDA[grupo], S[grupo]); history.replaceState(history.state, '', location.hash.split('?')[0]); }
+  }
 
   let telaAtual = '';
   function render() {
     const { partes, params } = rota();
     const tela = partes[0] || 'inicio';
     if (telaAtual === 'ler' && tela !== 'ler') VP_LEITOR.parar();
+    S._im = new Map(); S._hoje = modsHoje();
     const busca = $('#q');
+    if (busca && document.activeElement !== busca) busca.value = tela === 'busca' ? (params.get('q') || '') : '';
+    if (tela === 'ler' && telaAtual === 'ler' && $('#reader')) { renderStatus(); return; }   // não reinicia a câmera
     let h;
     try {
-      if (tela !== 'busca' && busca && document.activeElement !== busca) busca.value = '';
       if (tela === 'm') h = telaModulo(partes[1] || '', params.get('peca'));
       else if (tela === 'p') h = telaPeca(partes.slice(1).join('/'));
-      else if (tela === 'busca') { if (busca && document.activeElement !== busca) busca.value = params.get('q') || ''; h = telaBusca(params.get('q') || ''); }
+      else if (tela === 'busca') h = telaBusca(params.get('q') || '');
+      else if (tela === 'projetos') h = telaProjetos();
+      else if (tela === 'modulos') { filtrosDaUrl('fm', params, ['raio', 'doc', 'sit', 'ordem']); h = telaModulos(); }
+      else if (tela === 'docs') { filtrosDaUrl('fd', params, ['raio', 'escopo', 'cat', 'rev', 'ordem', 'q']); h = telaDocs(); }
+      else if (tela === 'revisoes') h = telaRevisoes();
+      else if (tela === 'favoritos') h = telaFavoritos();
+      else if (tela === 'mais') h = telaMais();
       else if (tela === 'ler') h = telaLeitor();
       else if (tela === 'etiquetas') h = telaEtiquetas(params);
       else if (tela === 'config') h = telaConfig();
-      else { if (busca && document.activeElement !== busca) busca.value = ''; h = telaInicio(); }
+      else h = telaInicio();
     } catch (e) { console.error(e); h = `<div class="aviso erro">Erro ao montar a tela: ${esc(e.message)}</div>`; }
-    if (tela === 'ler' && telaAtual === 'ler' && $('#reader')) { renderStatus(); return; }   // não reinicia a câmera
-    app().innerHTML = `<div class="status" id="status">${statusHtml()}</div>` + h;
-    ajustarPrevias();
+    app().innerHTML = h;
+    renderStatus(); marcarNav(tela); ajustarPrevias();
     if (tela === 'config') VP_VISOR.tamanhoCache().then(t => { const el = $('#cache-pdf'); if (el) el.textContent = `PDFs guardados: ${t.n} (${tamanho(t.b) || '0 KB'})`; });
     if (tela === 'ler') VP_LEITOR.iniciar('reader', resolverLeitura).catch(e => toast('Câmera: ' + (e && e.message ? e.message : e)));
-    if (tela === 'm' && params.get('peca')) { const el = document.getElementById('peca-' + P.norm(params.get('peca'))); el && el.scrollIntoView({ block: 'center' }); }
-    telaAtual = tela;
+    if (tela === 'm' && params.get('peca') && telaAtual !== 'm:' + partes[1] + params.get('peca')) {
+      const el = document.getElementById('peca-' + P.norm(params.get('peca'))); el && el.scrollIntoView({ block: 'center' });
+    }
+    telaAtual = tela === 'm' ? 'm:' + partes[1] + (params.get('peca') || '') : tela;
+  }
+  // redesenha sem perder o campo em que se está digitando
+  function renderMantendoFoco() {
+    const a = document.activeElement, id = a && a.id, pos = a && a.selectionStart;
+    render();
+    if (id) { const n = document.getElementById(id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   }
 
   function ajustarPrevias() {
@@ -427,7 +770,7 @@
     f.innerHTML = `<div class="prev" role="dialog" aria-modal="true" aria-label="Pré-visualização">
       <div class="puxador"></div>
       <div class="prev-cab"><div class="tx"><div class="nm">${esc(d.nome)}</div>
-        <div class="sub">${esc(T[d.tipo].nome)} · ${esc(d.revTxt)}${d.ultima ? ' (última)' : ' (antiga)'} · ${esc(d.modulos.join(', ') || (d.raio ? 'Raio ' + d.raio : 'Geral'))} · ${esc(dataHora(d.data))} · ${esc(tamanho(d.tamanho))}</div></div>
+        <div class="sub">${esc(T[d.tipo].nome)} · ${esc(d.revTxt)}${d.ultima ? ' (atual)' : ' (antiga)'} · ${esc(d.modulos.join(', ') || (d.raio ? 'Raio ' + d.raio : 'Geral'))} · ${esc(dataHora(d.data))} · ${esc(tamanho(d.tamanho))}</div></div>
         <button class="olho" data-fechar aria-label="Fechar">✕</button></div>
       <div class="prev-img" id="prev-img"><div class="giro" aria-label="carregando"></div></div>
       <div class="prev-zbar" id="prev-zbar" hidden><button class="olho" data-pz="-" aria-label="Diminuir">−</button><span id="pz-txt">100%</span><button class="olho" data-pz="+" aria-label="Aumentar">+</button><span class="dica">pinça ou toque duplo</span></div>
@@ -499,7 +842,7 @@
   function cancelarLP() { clearTimeout(LP.timer); LP.timer = null; if (LP.el) LP.el.classList.remove('pressionando'); LP.el = null; }
   document.addEventListener('pointerdown', e => {
     const el = e.target.closest('[data-doc],[data-prevpeca]');
-    if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!el || el.closest('#sugest') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancelarLP(); LP.disparou = false; LP.el = el; LP.x = e.clientX; LP.y = e.clientY;
     el.classList.add('pressionando');
     LP.timer = setTimeout(() => {
@@ -530,11 +873,13 @@
     const t = e.target;
     if (t.closest('[data-fechar]') || t.id === 'prev') { fecharPrevia(); return; }
     const pz = t.closest('[data-pz]'); if (pz) { e.preventDefault(); aplicarZoomPrevia(pz.dataset.pz === '+' ? PZ.z * 1.5 : PZ.z / 1.5); return; }
+    const fav = t.closest('[data-fav]'); if (fav) { e.preventDefault(); e.stopPropagation(); alternarFav(fav.dataset.fav); return; }
+    const hist = t.closest('[data-hist]'); if (hist) { e.preventDefault(); e.stopPropagation(); const k = hist.dataset.hist; S.histAberto.has(k) ? S.histAberto.delete(k) : S.histAberto.add(k); render(); return; }
     const prev = t.closest('[data-prev]'); if (prev) { e.preventDefault(); e.stopPropagation(); abrirPrevia(prev.dataset.prev); return; }
-    const ver = t.closest('[data-ver]'); if (ver) { e.preventDefault(); e.stopPropagation(); fecharPrevia(); VP_VISOR.abrir(doc(ver.dataset.ver)); return; }
+    const ver = t.closest('[data-ver]'); if (ver) { e.preventDefault(); e.stopPropagation(); verDoc(ver.dataset.ver); return; }
     const ab = t.closest('[data-abrir]'); if (ab) { e.preventDefault(); e.stopPropagation(); abrirUrl(ab.dataset.abrir); return; }
+    const fc = t.closest('[data-fcat]'); if (fc) { S.fmod.cat = fc.dataset.fcat; render(); return; }
     const ir = t.closest('[data-ir]'); if (ir) { location.hash = ir.dataset.ir; return; }
-    const an = t.closest('[data-antigas]'); if (an) { const k = an.dataset.antigas; S.antigas.has(k) ? S.antigas.delete(k) : S.antigas.add(k); render(); return; }
     const ma = t.closest('[data-mais]'); if (ma) { S.mais[ma.dataset.mais] = true; render(); return; }
     const aba = t.closest('[data-aba]'); if (aba) { SEL.aba = aba.dataset.aba; SEL.filtro = ''; history.replaceState(null, '', '#/etiquetas'); render(); return; }
     const ac = t.closest('[data-acao]'); if (!ac) return;
@@ -544,7 +889,7 @@
     else if (a === 'sair') { VP_AUTH.sair(); toast('Saiu da conta neste aparelho.'); render(); }
     else if (a === 'atualizar') { atualizarProducao(); atualizarOneDrive(true); }
     else if (a === 'salvar-cid') { const v = ($('#cid') || {}).value || ''; if (!/^[0-9a-f-]{36}$/i.test(v.trim())) { toast('O ID tem o formato 00000000-0000-0000-0000-000000000000.'); return; } VP_AUTH.definirClientId(v); toast('Salvo. Agora toque em Entrar.'); render(); }
-    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token'].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
+    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os favoritos, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token', 'vp_favs', 'vp_recentes', 'vp_buscas'].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
     else if (a === 'limpar-pdf') { await VP_VISOR.limparCache(); toast('PDFs guardados apagados.'); render(); }
     else if (a === 'etq-todos') { (SEL._visiveis || []).forEach(x => { if (SEL.aba === 'mod') SEL.mods.add(x); else if (x.serial) SEL.pecas.add(x.id_peca); }); render(); }
     else if (a === 'etq-nenhum') { SEL.aba === 'mod' ? SEL.mods.clear() : SEL.pecas.clear(); render(); }
@@ -561,53 +906,42 @@
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') fecharPrevia();
-    if (e.key === 'Enter') { const el = e.target.closest && e.target.closest('[data-ver][role=link]'); if (el) VP_VISOR.abrir(doc(el.dataset.ver)); }
+    if (e.key === 'Enter') { const el = e.target.closest && e.target.closest('[data-ver][role=link]'); if (el) verDoc(el.dataset.ver); }
   });
+  // filtros: listas com seta mudam na hora; campos de texto esperam a pessoa parar de digitar
+  function aplicarFiltro(el) {
+    const [g, c] = el.dataset.f.split('.');
+    S[g][c] = el.value;
+    if (GUARDA[g]) LS.gravar(GUARDA[g], S[g]);
+  }
   document.addEventListener('change', e => {
-    if (e.target.matches('[data-fraio]')) { S.raio = e.target.value; LS.gravar('vp_f_raio', S.raio); render(); return; }
-    if (e.target.matches('[data-ftipo]')) { S.tipo = e.target.value; LS.gravar('vp_f_tipo', S.tipo); render(); return; }
+    if (e.target.matches('select[data-f]')) { aplicarFiltro(e.target); render(); return; }
     const m = e.target.closest('[data-selmod]'); if (m) { m.checked ? SEL.mods.add(m.dataset.selmod) : SEL.mods.delete(m.dataset.selmod); render(); return; }
     const p = e.target.closest('[data-selpeca]'); if (p) { p.checked ? SEL.pecas.add(p.dataset.selpeca) : SEL.pecas.delete(p.dataset.selpeca); render(); }
   });
   let tFiltro = null;
   document.addEventListener('input', e => {
-    if (e.target.id === 'etq-filtro') { SEL.filtro = e.target.value; clearTimeout(tFiltro); tFiltro = setTimeout(() => { const pos = e.target.selectionStart; render(); const n = $('#etq-filtro'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250); }
+    if (e.target.matches('input[data-f]')) { aplicarFiltro(e.target); clearTimeout(tFiltro); tFiltro = setTimeout(renderMantendoFoco, 220); return; }
+    if (e.target.id === 'etq-filtro') { SEL.filtro = e.target.value; clearTimeout(tFiltro); tFiltro = setTimeout(renderMantendoFoco, 250); }
   });
   document.addEventListener('submit', e => {
     if (e.target.dataset.form === 'manual') { e.preventDefault(); const v = ($('#manual') || {}).value || ''; if (v.trim()) resolverLeitura(v.trim()); }
   });
-
   document.addEventListener('toggle', e => {
     const d = e.target; if (!d.dataset || !d.dataset.comp) return;
     d.open ? S.compAberto.add(d.dataset.comp) : S.compAberto.delete(d.dataset.comp);
   }, true);
 
   /* ───────── início ───────── */
-  function montarTopo() {
-    $('#btn-ler').innerHTML = ICONES.camera; $('#btn-etq').innerHTML = ICONES.etiqueta; $('#btn-conta').innerHTML = ICONES.config;
-    const q = $('#q');
-    let t = null;
-    q.addEventListener('input', () => {
-      clearTimeout(t);
-      t = setTimeout(() => {
-        const v = q.value.trim();
-        const alvo = v ? '#/busca?q=' + encodeURIComponent(v) : '#/';
-        if (location.hash.startsWith('#/busca') || !v) history.replaceState(null, '', alvo); else history.pushState(null, '', alvo);
-        render();
-      }, 180);
-    });
-    q.addEventListener('keydown', e => { if (e.key === 'Enter') { q.blur(); } });
-    $('#limpar').addEventListener('click', () => { q.value = ''; location.hash = '#/'; q.focus(); });
-  }
-
   async function iniciar() {
-    montarTopo();
+    montarNav(); montarBusca();
+    VP_VISOR.configurar({ revisoes: revisoesDe, aoAbrir: d => registrarRecente(d.id) });
     const ret = await VP_AUTH.tratarRetorno();
     if (ret.erro) S.loginErro = ret.erro;
     aplicarOneDrive(LS.ler(K_OD));
     aplicarProducao(VP_PROD.doCache());
-    window.addEventListener('hashchange', () => { fecharPrevia(); render(); });   // a janelinha não atravessa a troca de tela
-    window.addEventListener('popstate', render);
+    window.addEventListener('hashchange', () => { fecharPrevia(); fecharSugest(); render(); window.scrollTo(0, 0); });   // a janelinha não atravessa a troca de tela
+    window.addEventListener('popstate', () => { if (!VP_VISOR.aberto()) render(); });
     render();
     atualizarProducao();
     if (VP_AUTH.clientId() && !ret.erro) atualizarOneDrive(false);
@@ -618,5 +952,5 @@
   document.addEventListener('DOMContentLoaded', iniciar);
 
   // usado nos testes
-  window.__VP = { S, render, resolverLeitura, abrirPrevia };
+  window.__VP = { S, render, resolverLeitura, abrirPrevia, verDoc };
 })();

@@ -84,10 +84,10 @@ const VP_PROD = (() => {
       const fim = x.s != null ? x.s : x.e;
       if (x.e > h || fim < h) return;
       const mod = VP_PARSER.normModulo(x.p); if (!mod) return;
-      const o = out.get(mod) || { ate: fim, produtos: [] };
-      o.ate = Math.max(o.ate, fim); o.produtos.push(x.p); out.set(mod, o);
+      const o = out.get(mod) || { ate: fim, ent: x.e, produtos: [] };
+      o.ate = Math.max(o.ate, fim); o.ent = Math.min(o.ent, x.e); o.produtos.push(x.p); out.set(mod, o);
     });
-    out.forEach(o => { o.ateTxt = fmtDia(o.ate); });
+    out.forEach(o => { o.ateTxt = fmtDia(o.ate); o.entraHoje = o.ent === h; o.saiHoje = o.ate === h; });
     return out;
   }
 

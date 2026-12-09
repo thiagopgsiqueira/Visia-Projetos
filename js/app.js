@@ -268,12 +268,16 @@
     const H = S._hoje, mods = modulosConhecidos();
     let h = cab('Visão geral', `${esc(C.OBRA)} · projetos do OneDrive`) + avisos();
     const kpi = (n, rot, href) => `<a class="kpi" href="${href}"><b>${n == null ? '—' : n}</b><span>${rot}</span></a>`;
-    h += `<div class="kpis">${kpi(S.cat ? S.cat.raios.size : null, 'Raios no projeto', '#/projetos')}${kpi(S.cat || S.prod ? mods.length : null, 'Módulos', '#/modulos')}
-      ${kpi(S.cat ? S.cat.docs.filter(d => d.ultima).length : null, 'Pranchas (revisão atual)', '#/docs')}${kpi(S.prod ? S.prod.total : null, 'Peças cadastradas', '#/modulos')}</div>`;
+    h += `<div class="kpis">${kpi(S.cat ? S.cat.raios.size : null, 'Raios<span class="sem-cel"> no projeto</span>', '#/projetos')}${kpi(S.cat || S.prod ? mods.length : null, 'Módulos', '#/modulos')}
+      ${kpi(S.cat ? S.cat.docs.filter(d => d.ultima).length : null, 'Pranchas<span class="sem-cel"> (revisão atual)</span>', '#/docs')}${kpi(S.prod ? S.prod.total : null, 'Peças<span class="sem-cel"> cadastradas</span>', '#/modulos')}</div>`;
     if (S.prodBruto && Array.isArray(S.prodBruto.cron)) {
-      const lista = [...H.keys()].sort(ordemMod);
-      h += `<section class="bloco bloco-hoje"><div class="bl-cab"><h2>Em execução hoje <span class="n">cronograma da produção</span></h2>${lista.length ? '<a class="lnk" href="#/modulos?sit=hoje">Ver em módulos</a>' : ''}</div>
-        ${lista.length ? `<div class="hoje-faixa">${lista.map(c => { const i = infoModulo(c), x = H.get(c); return `<a class="hcard" href="#/m/${encodeURIComponent(c)}"><span class="selo">HOJE · até ${esc(x.ateTxt)}</span><b>${esc(c)}</b><small>${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças'}</small></a>`; }).join('')}</div>`
+      // primeiro o que entra hoje, depois o que sai antes; no celular e no tablet só os 6 primeiros, numa faixa
+      const lista = [...H.keys()].sort((a, b) => { const x = H.get(a), y = H.get(b); return (y.entraHoje - x.entraHoje) || (x.ate - y.ate) || ordemMod(a, b); });
+      const MAX_CEL = 6;
+      const selo = x => x.entraHoje ? '<span class="selo entra">ENTRA HOJE</span>' : x.saiHoje ? '<span class="selo sai">SAI HOJE</span>' : `<span class="selo"><span class="sel-h">HOJE · </span>até ${esc(x.ateTxt)}</span>`;
+      h += `<section class="bloco bloco-hoje"><div class="bl-cab"><h2>Em execução hoje <span class="n">${lista.length ? lista.length + ' módulo(s) · ' : ''}cronograma da produção</span></h2>${lista.length ? '<a class="lnk" href="#/modulos?sit=hoje">Ver todos</a>' : ''}</div>
+        ${lista.length ? `<div class="hoje-faixa">${lista.map((c, n) => { const i = infoModulo(c), x = H.get(c); return `<a class="hcard${n >= MAX_CEL ? ' extra' : ''}" href="#/m/${encodeURIComponent(c)}">${selo(x)}<b>${esc(c)}</b><small>${i.ultimas.length} pranchas · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças'}</small></a>`; }).join('')}
+          ${lista.length > MAX_CEL ? `<a class="hcard hmais" href="#/modulos?sit=hoje"><b>+${lista.length - MAX_CEL}</b><small>ver todos</small></a>` : ''}</div>`
           : '<div class="vazio">Nenhum módulo em execução hoje no cronograma.</div>'}</section>`;
     }
     const rec = S.cat ? S.recentes.map(doc).filter(Boolean).slice(0, 6) : [];

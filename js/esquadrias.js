@@ -11,9 +11,9 @@
    Conferência: a soma por módulo (mais o geral) precisa bater com a "2.1/2.2 Tabela de Portas/Janelas de Aço"
    de cada raio; o que não bater vai para `conferencia`. */
 const VP_ESQ = (() => {
-  const VERSAO = 2;                 // muda quando a leitura muda: os cadernos são lidos de novo no aparelho
+  const VERSAO = 3;                 // muda quando a leitura muda: os cadernos são lidos de novo no aparelho
   const RE_MOD = /^[A-Z]{2}-\d-\d{2}$/;
-  const RE_COD = /^[A-Z]{1,4}\d{2,3}[A-Z]?(?:-[de])?$/;
+  const RE_COD = /^[A-Z]{1,4}\d{2,3}[A-Z]?(?:-(?:[de]\d?|T\d))?$/;   // ex.: PF110-d, JF201, PF120-e1, PF130-T2
   const RE_EXEC = /^(F[ÁA]BRICA|OBRA)$/i;
   const RE_INT = /^\d+$/;
   const RE_NUM = /^\d+(?:[.,]\d+)?$/;
@@ -67,7 +67,8 @@ const VP_ESQ = (() => {
 
   async function ler(pdf, progresso) {
     const porModulo = {}, geral = {}, detalhe = {}, totais = {}, somas = {}, raios = {};
-    let raioAtual = null, carry = {}, ultimoTipoCol = [];
+    let raioAtual = null, carry = {}, ultimoTipoCol = [], bloco = null;
+    const base = c => String(c).replace(/-(?:[de]\d?|T\d)$/, '');
     const n = pdf.numPages;
     for (let p = 1; p <= n; p++) {
       if (progresso) progresso(p, n);
@@ -90,6 +91,7 @@ const VP_ESQ = (() => {
           raios[r] = { nome: m ? m[2].trim() : '', raios: lista };
         }
       }
+      if (porMod || total) bloco = null;                   // tabela encerra o bloco de detalhe
       if (porMod && raioAtual) {
         const inicios = colunas(itens);
         const titulos = itens.filter(i => /Tabela/i.test(i.s)).map(i => ({ y: i.y, c: Math.max(0, colDe(i.x, inicios)), tipo: /Janela/i.test(i.s) ? 'J' : /Porta/i.test(i.s) ? 'P' : 'E' }));
@@ -130,10 +132,19 @@ const VP_ESQ = (() => {
           totais[k] = { raio: raioAtual, cod: r.cod, qtd: (ant ? ant.qtd : 0) + r.qtd, larg: r.larg, alt: r.alt, exec: secao || r.exec, tipo: tt ? tt.tipo : '' };
         }
       } else if (/DETALHAMENTO|DESCRICAO/i.test(t)) {
-        // página de detalhe: o código maior (carimbo) é o da esquadria
+        // página de detalhe. Cada esquadria é um bloco seguido de páginas: a 1ª traz o código grande no carimbo;
+        // as seguintes repetem o código pequeno (ou o mesmo código com sufixo) ou nem trazem código.
         const cods = itens.filter(i => RE_COD.test(i.s)).sort((a, b) => b.f - a.f);
-        const cod = cods.length ? cods[0].s : null;
-        if (cod && !detalhe[cod]) {
+        const top = cods[0];
+        const novo = top && ((top.f >= 9 && (!bloco || top.s !== bloco)) || (top.f < 9 && bloco && base(top.s) !== base(bloco)));
+        if (!novo) {
+          if (bloco && detalhe[bloco]) detalhe[bloco].ate = p;
+          continue;
+        }
+        const cod = top.s;
+        bloco = cod;
+        if (detalhe[cod]) { detalhe[cod].ate = p; continue; }
+        {
           const ld = linhas.find(l => l.itens.some(i => /DESCRI[CÇ][AÃ]O\s*:/i.test(i.s)));
           let desc = '';
           if (ld) {
@@ -142,7 +153,7 @@ const VP_ESQ = (() => {
             const txt = ld.itens.filter(i => i.x >= di.x && i.f <= di.f * 1.3).map(i => i.s).join(' ');
             const m = txt.match(/DESCRI[CÇ][AÃ]O\s*:\s*(.+)$/i); desc = m ? m[1].trim() : '';
           }
-          detalhe[cod] = { pag: p, desc };
+          detalhe[cod] = { pag: p, ate: p, desc };
         }
       }
     }
@@ -172,8 +183,8 @@ const VP_ESQ = (() => {
   // detalhe de um código: tenta o código exato, depois sem o lado (-d/-e)
   function detalheDe(ind, cod) {
     if (!ind || !ind.detalhe) return null;
-    return ind.detalhe[cod] || ind.detalhe[String(cod).replace(/-[de]$/, '')] ||
-      ind.detalhe[Object.keys(ind.detalhe).find(k => k.replace(/-[de]$/, '') === String(cod).replace(/-[de]$/, '')) || ''] || null;
+    const b = c => String(c).replace(/-(?:[de]\d?|T\d)$/, '');
+    return ind.detalhe[cod] || ind.detalhe[b(cod)] || ind.detalhe[Object.keys(ind.detalhe).find(k => b(k) === b(cod)) || ''] || null;
   }
 
   // descrição do carimbo em forma de frase: "PORTA METÁLICA DE ABRIR (DIREITA)" → "Porta metálica de abrir (direita)"
@@ -198,13 +209,13 @@ const VP_ESQ = (() => {
       if (ja) { ja.qtd += r.qtd; return; }
       const det = detalheDe(ind, r.cod);
       l.push({ cod: r.cod, qtd: r.qtd, exec: r.exec || '', tipo: r.tipo || 'E', larg: r.larg, alt: r.alt,
-        desc: frase(det && det.desc) || TIPO_NOME[r.tipo] || 'Esquadria', pag: det ? det.pag : 0, cad });
+        desc: frase(det && det.desc) || TIPO_NOME[r.tipo] || 'Esquadria', pag: det ? det.pag : 0, ate: det ? (det.ate || det.pag) : 0, cad });
     };
     const resumo = (r, cad, ind) => {
       if (!codigos.has(r.cod)) {
         const det = detalheDe(ind, r.cod);
         codigos.set(r.cod, { cod: r.cod, tipo: r.tipo || 'E', larg: r.larg, alt: r.alt, desc: frase(det && det.desc) || TIPO_NOME[r.tipo] || 'Esquadria',
-          pag: det ? det.pag : 0, cad, mods: new Map(), un: 0 });
+          pag: det ? det.pag : 0, ate: det ? (det.ate || det.pag) : 0, cad, mods: new Map(), un: 0 });
       }
       return codigos.get(r.cod);
     };

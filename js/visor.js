@@ -40,8 +40,9 @@ const VP_VISOR = (() => {
 
   /* ── um painel: um PDF com zoom, giro e gestos ── */
   class Painel {
-    constructor(host, d, aoMudar, pagina) {
+    constructor(host, d, aoMudar, pagina, faixa) {
       this.d = d; this.host = host; this.aoMudar = aoMudar; this.paginaInicial = pagina || 0;
+      this.faixa = faixa || null;        // [primeira, última]: só essas páginas (detalhe de uma esquadria)
       this.rot = 0; this.zoom = 1; this.fit = 1; this.pags = []; this.pdf = null; this.vivo = true; this.ouvintes = [];
       host.innerHTML = `<div class="vp-rot"></div><div class="visor-corpo"><div class="visor-pags"></div>
         <div class="visor-msg"><div class="giro"></div><div class="vp-prog">Abrindo…</div></div></div>`;
@@ -69,17 +70,18 @@ const VP_VISOR = (() => {
       }
       if (!this.vivo) { try { this.pdf.destroy(); } catch (_) {} return; }
       msg.remove();
-      for (let i = 1; i <= this.pdf.numPages; i++) {
+      const ini = this.faixa ? Math.max(1, this.faixa[0]) : 1, fim = this.faixa ? Math.min(this.pdf.numPages, this.faixa[1]) : this.pdf.numPages;
+      for (let i = ini; i <= fim; i++) {
         const pg = await this.pdf.getPage(i);
         if (!this.vivo) return;
-        const wrap = document.createElement('div'); wrap.className = 'vpag'; wrap.dataset.i = i;
+        const wrap = document.createElement('div'); wrap.className = 'vpag'; wrap.dataset.i = this.pags.length + 1;
         const cv = document.createElement('canvas'); wrap.appendChild(cv); this.pagsEl.appendChild(wrap);
         this.pags.push({ pg, w: 0, h: 0, wrap, cv, escalaFeita: 0, tarefa: null });
       }
       this.obs = new IntersectionObserver(ents => ents.forEach(en => { if (en.isIntersecting) this.desenhar(this.pags[en.target.dataset.i - 1]); }), { root: this.corpo, rootMargin: '300px' });
       this.pags.forEach(p => this.obs.observe(p.wrap));
       this.medir(); this.aplicarZoom(1);
-      if (this.paginaInicial > 1) this.irPara(this.paginaInicial);        // ex.: detalhe da esquadria no caderno
+      if (this.paginaInicial > 1 && !this.faixa) this.irPara(this.paginaInicial);   // ex.: caderno inteiro a partir do detalhe
       this.corpo.addEventListener('scroll', () => this.mudou('scroll'), { passive: true });
       this.pronto = true; this.mudou('zoom');
     }
@@ -224,6 +226,7 @@ const VP_VISOR = (() => {
   }
 
   function desenharTopo() {
+    if (V.faixa) return desenharTopoDetalhe();
     const d = V.d, lista = revs(d), comp = V.comp;
     const opc = (sel, excluir) => lista.filter(r => r.id !== excluir).map(r => `<option value="${esc(r.id)}" ${r.id === sel ? 'selected' : ''}>${esc(rotRev(r))} · ${esc(soData(r.data))}</option>`).join('');
     $v('#visor-topo').innerHTML = `
@@ -241,6 +244,22 @@ const VP_VISOR = (() => {
       <button class="vbtn vinfo ${V.info ? 'on' : ''}" data-vacao="info" aria-pressed="${V.info}" aria-label="Informações do documento" title="Informações">i</button>
       <button class="vbtn vtxt" data-abrir="${esc(d.webUrl)}" aria-label="Abrir no OneDrive" title="Abrir no OneDrive">OneDrive</button>`;
     V.el.setAttribute('aria-label', 'Prancha ' + d.nome);
+  }
+
+  // detalhe de uma esquadria: só as páginas dela; revisão e comparação ficam no caderno inteiro
+  function desenharTopoDetalhe() {
+    const d = V.d, [a, b] = V.faixa;
+    $v('#visor-topo').innerHTML = `
+      <button class="vbtn" data-vacao="fechar" aria-label="Voltar">←</button>
+      <div class="vtit"><div class="nm">${esc(V.titulo || d.nome)}</div><div class="sub">Só o detalhe · caderno de esquadrias ${esc(d.revTxt)}, ${a === b ? 'pág. ' + a : 'págs. ' + a + ' a ' + b}</div></div>
+      <div class="vferr">
+        <span class="vgrupo vzoom"><button class="vbtn" data-vacao="menos" aria-label="Diminuir">−</button><span class="vz" id="vz">100%</span><button class="vbtn" data-vacao="mais" aria-label="Aumentar">+</button></span>
+        <button class="vbtn" data-vacao="ajustar" aria-label="Ajustar à largura" title="Ajustar à largura">${ICO.ajustar}</button>
+        <button class="vbtn" data-vacao="girar" aria-label="Girar" title="Girar">${ICO.girar}</button>
+        <button class="vbtn" data-vacao="cheia" aria-label="Tela cheia" title="Tela cheia">${ICO.cheia}</button>
+      </div>
+      <button class="vbtn vtxt" data-vacao="inteiro" title="Abrir o caderno inteiro nesta página">Caderno inteiro</button>`;
+    V.el.setAttribute('aria-label', 'Detalhe ' + (V.titulo || d.nome));
   }
 
   function desenharInfo() {
@@ -264,7 +283,8 @@ const VP_VISOR = (() => {
     const pe = $v('#visor-pe'), p = V.paineis[0]; if (!pe || !p) return;
     const z = Math.round(p.zoom * 100) + '%';
     const vz = $v('#vz'); if (vz) vz.textContent = z;
-    pe.textContent = (p.pags.length > 1 ? `Página ${p.pagAtual()} de ${p.pags.length} · ` : '') + z + (V.comp ? ' · comparando, zoom e rolagem juntos' : '');
+    pe.textContent = V.faixa ? `Detalhe: página ${p.pagAtual()} de ${p.pags.length} · pág. ${V.faixa[0] + p.pagAtual() - 1} do caderno · ${z}`
+      : (p.pags.length > 1 ? `Página ${p.pagAtual()} de ${p.pags.length} · ` : '') + z + (V.comp ? ' · comparando, zoom e rolagem juntos' : '');
   }
 
   // comparação: o que acontece num lado acontece no outro (zoom e posição proporcional)
@@ -289,7 +309,8 @@ const VP_VISOR = (() => {
     if (V.paineis[i]) V.paineis[i].destruir();
     const host = $v('#vpainel-' + i);
     const pag = i === 0 && V.pagina && d.id === V.paginaDe ? V.pagina : 0;
-    V.paineis[i] = new Painel(host, d, aoMudar, pag);
+    const faixa = i === 0 && V.faixa && d.id === V.paginaDe ? V.faixa : null;
+    V.paineis[i] = new Painel(host, d, aoMudar, pag, faixa);
     if (V.comp) V.paineis[i].rotulo(rotRev(d) + ' · ' + soData(d.data));
   }
 
@@ -343,7 +364,8 @@ const VP_VISOR = (() => {
     if (!window.pdfjsLib) { toast('Visualizador indisponível. Abrindo no OneDrive.'); window.open(d.webUrl, '_blank', 'noopener'); return; }
     const el = montar();
     V = { el, d, comp: null, paineis: [], info: false, cheia: false, sinc: true, historico: false,
-      pagina: op && op.pagina ? +op.pagina : 0, paginaDe: d.id, rotulo: (op && op.rotulo) || '' };
+      pagina: op && op.pagina ? +op.pagina : 0, paginaDe: d.id, rotulo: (op && op.rotulo) || '',
+      faixa: op && op.faixa && op.faixa[0] ? [+op.faixa[0], +(op.faixa[1] || op.faixa[0])] : null, titulo: (op && op.titulo) || '' };
     try {   // vindo da prévia, o visor ocupa o lugar dela no histórico
       if (op && op.substituir && history.state && history.state.vpPrev) history.replaceState({ vpVisor: 1 }, '');
       else history.pushState({ vpVisor: 1 }, '');
@@ -378,6 +400,10 @@ const VP_VISOR = (() => {
       else if (acao === 'girar') { V.paineis.forEach(x => x.girar()); }
       else if (acao === 'comparar') V.comp ? pararComparar() : comparar();
       else if (acao === 'cheia') telaCheia(!V.cheia);
+      else if (acao === 'inteiro') {                      // do detalhe para o caderno inteiro, na mesma página
+        V.pagina = V.faixa[0] + (p.pronto ? p.pagAtual() - 1 : 0); V.faixa = null;
+        desenharTopo(); desenharInfo(); abrirPainel(0, V.d);
+      }
       else if (acao === 'info') { V.info = !V.info; desenharTopo(); desenharInfo(); setTimeout(() => V && V.paineis.forEach(x => x.ajustar()), 30); }
       atualizarPe();
       return;

@@ -39,7 +39,11 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
     empilhadas) e "Tabela de Esquadria por módulo" (Raio 01). Linhas antes do 1º código de módulo de uma coluna = do raio.
   - Valem para o módulo pelo código, em QUALQUER obra (o caderno é de outra obra; "esquadrias são iguais em qualquer obra").
   - No módulo: "Instalar na fábrica" / "Instalar na obra"; código, descrição (do carimbo do detalhe), vão e quantidade.
-    Tocar abre o caderno no visualizador direto na página do detalhe (`VP_VISOR.abrir(d, {pagina, rotulo})`).
+    Tocar abre SÓ as páginas do detalhe daquela esquadria (`VP_VISOR.abrir(d, {faixa: [primeira, última], titulo})`),
+    nunca o caderno inteiro; no visor, "Caderno inteiro" abre o resto na mesma página (decisão do Thiago em 09/12/2026).
+  - Detalhe = bloco de páginas seguidas: começa na página com o código grande no carimbo e vai até a página antes
+    do próximo código (as seguintes repetem o código pequeno ou não trazem código). Código pode ter sufixo
+    (`PF120-e1`, `PF130-T2`): conta como código próprio nas tabelas e no detalhe.
   - O que está nos totais do raio (2.1/2.2) e em nenhum módulo vira "Do raio NN, sem módulo no caderno" (recolhido).
     Cabeçalho "RAIO 02, 03, 04 E 05" vale para os quatro raios. Página sem "RAIO nn" (implantação) fica fora.
   - Cada caderno é lido uma vez no aparelho e o resultado fica em `vp_esq` (`{id: {m: data do arquivo, ind}}`);

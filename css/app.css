@@ -99,6 +99,8 @@ main{width:100%;max-width:1240px;margin:0 auto;padding:18px 22px 60px}
 .cab-tx{flex:1;min-width:0}
 .cab h1{font-size:22px;margin:0;line-height:1.15;word-break:break-word}
 .cab .sub{font-size:13px;color:var(--suave);margin-top:2px}
+.cab-l2{font-size:15px;font-weight:600;color:var(--azul);margin-top:2px;line-height:1.3}
+.mc-amb{font-size:13px;font-weight:600;color:var(--azul);line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .cab-acoes{display:flex;gap:8px;flex:none}
 .voltar{border:1px solid var(--borda);background:#fff;border-radius:10px;width:42px;height:42px;cursor:pointer;flex:none;font-size:18px}
 .selo-hoje{display:inline-block;margin-top:6px;font-size:11px;font-weight:800;letter-spacing:.03em;color:#fff;background:var(--azul);border-radius:6px;padding:3px 8px}

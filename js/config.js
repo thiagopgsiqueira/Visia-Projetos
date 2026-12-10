@@ -19,6 +19,10 @@ window.VP_CONFIG = {
     { caminho: 'Documentos/3. Engenharia/Visia/05 - Projetos/BOOK DE ESQUADRIAS/260 - PENITENCIARIAS DE SANTA CATARINA', prefixo: 'BOOK DE ESQUADRIAS' }
   ],
 
+  // Índice com o nome dos ambientes de cada módulo (parlatório, controle, copa...), dentro da pasta-base.
+  // Gerado FORA do app (tools/ambientes.js, rotina de segunda) a partir da planta de acabamentos do arquitetônico.
+  INDICE_AMBIENTES: '_SINCRONIZACAO/ambientes.json',
+
   // Cadastro de peças do app de produção (Apps Script), só leitura.
   URL_PRODUCAO: 'https://script.google.com/macros/s/AKfycbyRmbuI33AEe4LJObYZZ4WPujjc3fyzAzHHMd1kli1pUQaar-Y99xulhfRgixecuoW0/exec',
 

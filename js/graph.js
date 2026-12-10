@@ -126,6 +126,19 @@ const VP_GRAPH = (() => {
     return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos, extras, em: new Date().toISOString() };
   }
 
+  // um arquivo pelo caminho a partir da pasta-base (ex.: índice de ambientes em _SINCRONIZACAO, que a lista por
+  // "children" pula). null se não existir.
+  async function itemPorCaminho(rel) {
+    try {
+      const j = await g('/me/drive/root:/' + codCaminho(C.PASTA + '/' + rel));
+      return j && j.file ? { id: j.id, name: j.name, path: '', lastModified: j.lastModifiedDateTime } : null;
+    } catch (e) {
+      if (e instanceof ErroLogin) throw e;
+      if (e.status === 404) return null;
+      throw e;
+    }
+  }
+
   // miniatura da pré-visualização (URL temporária, não é guardada). Pede 1600 px para o zoom ficar legível;
   // se o OneDrive não aceitar o tamanho sob medida, volta para a "large" padrão (~800 px).
   async function miniatura(id) {
@@ -168,5 +181,5 @@ const VP_GRAPH = (() => {
     return buf.buffer;
   }
 
-  return { listarTudo, miniatura, baixarArquivo, ErroLogin };
+  return { listarTudo, miniatura, baixarArquivo, itemPorCaminho, ErroLogin };
 })();

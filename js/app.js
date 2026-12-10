@@ -11,14 +11,15 @@
     favs: new Set(LS.ler('vp_favs', [])),
     recentes: LS.ler('vp_recentes', []),
     buscas: LS.ler('vp_buscas', []),
-    fm: Object.assign({ raio: '', doc: '', sit: '', ordem: 'codigo' }, LS.ler('vp_fm', {})),          // filtros de Módulos
+    fm: Object.assign({ raio: '', doc: '', sit: '', ordem: 'codigo', amb: '' }, LS.ler('vp_fm', {})),          // filtros de Módulos
     fd: Object.assign({ raio: '', escopo: '', cat: '', rev: 'atuais', ordem: 'data', q: '' }, LS.ler('vp_fd', {})),   // Documentos
     fmod: { q: '', cat: '', rev: 'atuais' }, fmodCod: '',                                                 // dentro do módulo
     menuCurto: !!LS.ler('vp_menu_curto', false),
     esq: null, esqLendo: null, esqErro: null, esqFaltam: 0, esqRaioAberto: new Set(), extras: [],   // esquadrias (cadernos)
+    amb: null, ambArq: null, ambEm: null, ambErro: null,                                            // nomes dos ambientes (índice)
     _im: new Map(), _hoje: new Map(), _linha: new Map()
   };
-  const K_ESQ = 'vp_esq';
+  const K_ESQ = 'vp_esq', K_AMB = 'vp_amb';
   const GUARDA = { fm: 'vp_fm', fd: 'vp_fd' };
   const $ = s => document.querySelector(s);
   const app = () => $('#app');
@@ -32,8 +33,43 @@
     porCodigo.forEach(l => l.sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev) || String(b.data).localeCompare(String(a.data))));
     cat.porCodigo = porCodigo;
     S.cat = cat; S.odEm = d.em; S.raiz = d.raiz; S.extras = d.extras || [];
-    aplicarEsquadrias();
+    const alvo = String(C.INDICE_AMBIENTES || '').toLowerCase();
+    S.ambArq = alvo ? d.arquivos.find(a => ((a.path ? a.path + '/' : '') + a.name).toLowerCase() === alvo) || null : null;
+    aplicarEsquadrias(); aplicarAmbientes();
+    setTimeout(atualizarAmbientes, 200);
     setTimeout(atualizarEsquadrias, 300);
+  }
+
+  /* ambientes: índice pequeno (_SINCRONIZACAO/ambientes.json) gerado fora do app a partir do arquitetônico;
+     baixado uma vez e guardado em vp_amb; baixa de novo quando o arquivo muda no OneDrive */
+  function aplicarAmbientes() {
+    if (typeof VP_AMB === 'undefined') return;
+    const g = LS.ler(K_AMB, null);
+    if (!g || !g.ind) { S.amb = null; S.ambEm = null; return; }
+    try { S.amb = VP_AMB.ler(g.ind); S.ambEm = g.ind.gerado_em || g.em || null; }
+    catch (e) { S.amb = null; S.ambErro = e.message; }
+  }
+  let lendoAmb = false;
+  async function atualizarAmbientes(forcar) {
+    if (lendoAmb || typeof VP_AMB === 'undefined' || !S.cat) return;
+    const g = LS.ler(K_AMB, null);
+    if (!S.ambArq && C.INDICE_AMBIENTES) {               // a lista de reserva ("children") pula pastas com "_": pergunta pelo caminho
+      try { S.ambArq = await VP_GRAPH.itemPorCaminho(C.INDICE_AMBIENTES); } catch (_) { return; }
+    }
+    const f = S.ambArq;
+    if (!f) { if (g) { LS.apagar(K_AMB); aplicarAmbientes(); render(); } return; }      // índice saiu da pasta
+    if (!forcar && g && g.id === f.id && g.m === (f.lastModified || '')) return;
+    lendoAmb = true; S.ambErro = null;
+    try {
+      const buf = await VP_GRAPH.baixarArquivo(f.id);
+      const ind = JSON.parse(new TextDecoder('utf-8').decode(buf));
+      VP_AMB.ler(ind);                                                  // valida antes de guardar
+      if (!LS.gravar(K_AMB, { id: f.id, m: f.lastModified || '', em: new Date().toISOString(), ind })) S.ambErro = 'sem espaço no aparelho para guardar o índice';
+    } catch (e) {
+      S.ambErro = e instanceof VP_GRAPH.ErroLogin ? 'entre com a conta Microsoft para ler o índice de ambientes' : (e.message || 'falha ao ler o índice de ambientes');
+    }
+    lendoAmb = false;
+    aplicarAmbientes(); render();
   }
 
   /* esquadrias: cada caderno atual é lido uma vez no aparelho (tabelas por módulo, totais do raio e páginas de detalhe)
@@ -137,7 +173,8 @@
     const tem = new Set(ultimas.map(d => d.tipo));
     const ultimaData = ultimas.reduce((a, d) => (d.data > a ? d.data : a), '');
     const esqM = (S.esq && S.esq.porModulo.get(cod)) || [];        // vale para o módulo em qualquer obra
-    const i = { codigo: cod, raio, raioNome, m, produtos, nPecas, docs, ultimas, tem, ultimaData, esq: esqM };
+    const amb = (S.amb && S.amb.get(cod)) || [];                    // nomes da planta de acabamentos (índice)
+    const i = { codigo: cod, raio, raioNome, m, produtos, nPecas, docs, ultimas, tem, ultimaData, esq: esqM, amb };
     S._im.set(cod, i);
     return i;
   }
@@ -213,7 +250,7 @@
 
   function cab(titulo, sub, op = {}) {
     return `<div class="cab">${op.voltar ? '<button class="voltar" data-acao="voltar" aria-label="Voltar">←</button>' : ''}
-      <div class="cab-tx"><h1>${titulo}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}${op.selo || ''}</div>${op.acoes ? `<div class="cab-acoes">${op.acoes}</div>` : ''}</div>`;
+      <div class="cab-tx"><h1>${titulo}</h1>${op.l2 ? `<div class="cab-l2">${op.l2}</div>` : ''}${sub ? `<div class="sub">${sub}</div>` : ''}${op.selo || ''}</div>${op.acoes ? `<div class="cab-acoes">${op.acoes}</div>` : ''}</div>`;
   }
 
   // uma prancha: nome, tipo, módulos, data, tamanho, revisão, olho (prévia) e relógio (revisões)
@@ -278,6 +315,7 @@
     return `<a class="mcard${h ? ' hoje' + (h.saiHoje && !h.entraHoje ? ' sai' : '') : ''}" href="#/m/${encodeURIComponent(i.codigo)}">
       <div class="mc-topo"><div class="mc-id">${h ? seloHoje(h) : l ? seloLinha(l) : ''}<b class="mc-cod">${esc(i.codigo)}</b></div>
         <button class="estrela${fav ? ' on' : ''}" data-fav="${esc(i.codigo)}" aria-label="${fav ? 'Tirar dos favoritos' : 'Marcar como favorito'}" aria-pressed="${fav}">★</button></div>
+      ${i.amb.length ? `<div class="mc-amb">${esc(VP_AMB.curto(i.amb))}</div>` : ''}
       <div class="mc-sub">${i.ultimas.length} prancha${i.ultimas.length === 1 ? '' : 's'} · ${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}</div>
       ${S.cat ? `<div class="mc-disp">${disp}</div>` : ''}</a>`;
   }
@@ -445,12 +483,18 @@
     const f = S.fm, H = S._hoje;
     let h = cab('Módulos', `${esc(C.OBRA)} · quem entra ou sai da linha hoje fica destacado e primeiro`) + avisos();
     const raios = raiosOrdenados();
-    h += `<div class="filtros f4">
+    h += `<div class="filtros ${S.amb ? 'f6' : 'f4'}">
       ${filtro('fm.raio', 'Raio', [['', 'Todos os raios'], ...raios.map(r => [r.raio, `Raio ${r.raio} · ${r.nome}`])], f.raio)}
       ${filtro('fm.doc', 'Documento', [['', 'Todos'], ['ARQ', 'Com arquitetônico (3D)'], ['HID', 'Com hidrossanitário'], ['ELE', 'Com elétrico'], ['falta', 'Faltando ARQ, HID ou ELE'], ['ESQ', 'Com esquadrias'], ['semESQ', 'Sem esquadrias no caderno']], f.doc)}
       ${filtro('fm.sit', 'Situação', [['', 'Todos'], ['hoje', 'Entra ou sai hoje'], ['linha', 'Na linha de produção'], ['fav', 'Favoritos'], ['compecas', 'Com peças cadastradas'], ['sempecas', 'Sem peças cadastradas']], f.sit)}
-      ${filtro('fm.ordem', 'Ordenar', [['codigo', 'Código'], ['pranchas', 'Mais pranchas'], ['recente', 'Atualizado por último']], f.ordem)}</div>`;
+      ${filtro('fm.ordem', 'Ordenar', [['codigo', 'Código'], ['pranchas', 'Mais pranchas'], ['recente', 'Atualizado por último']], f.ordem)}
+      ${S.amb ? filtro('fm.amb', 'Ambiente', [['', 'Todos'], ...(f.amb.startsWith('~') ? [[f.amb, `“${f.amb.slice(1)}” (busca)`]] : []),
+        ...VP_AMB.nomes(S.amb).map(([n, q]) => [n, `${VP_AMB.bonito(n)} (${q})`]), ['semnome', 'Sem nome (sem arquitetônico)']], f.amb) : ''}</div>`;
+    const ambSet = S.amb && f.amb && f.amb !== 'semnome' ? (f.amb.startsWith('~') ? VP_AMB.filtroTermo(S.amb, f.amb.slice(1)) : null) : null;
     const lista = modulosConhecidos().map(infoModulo).filter(i => {
+      if (S.amb && f.amb === 'semnome' && i.amb.length) return false;
+      if (ambSet && !ambSet.has(i.codigo)) return false;
+      if (S.amb && f.amb && f.amb !== 'semnome' && !ambSet && !i.amb.some(a => a[0] === f.amb)) return false;
       if (f.raio && i.raio !== f.raio) return false;
       if (f.doc === 'falta' && ['ARQ', 'HID', 'ELE'].every(t => i.tem.has(t))) return false;
       if (['ARQ', 'HID', 'ELE'].includes(f.doc) && !i.tem.has(f.doc)) return false;
@@ -470,7 +514,8 @@
     }[f.ordem] || ((a, b) => ordemMod(a.codigo, b.codigo));
     const ordenar = l => l.sort((a, b) => (H.has(b.codigo) - H.has(a.codigo)) || ord(a, b));
     const nHoje = lista.filter(i => H.has(i.codigo)).length, nLin = lista.filter(i => S._linha.has(i.codigo)).length;
-    h += `<div class="resumo">${lista.length} módulo(s)${nHoje ? ` · <b>${nHoje} entra(m) ou sai(em) hoje</b>` : ''}${nLin ? ` · ${nLin} na linha` : ''}${S.cat ? '' : ' · lista do OneDrive não carregada'}</div>`;
+    const ambTxt = S.amb && f.amb ? (f.amb === 'semnome' ? 'Sem nome de ambiente · ' : `Ambiente: ${esc(f.amb.startsWith('~') ? '“' + f.amb.slice(1) + '”' : VP_AMB.bonito(f.amb))} · `) : '';
+    h += `<div class="resumo">${ambTxt}${lista.length} módulo(s)${nHoje ? ` · <b>${nHoje} entra(m) ou sai(em) hoje</b>` : ''}${nLin ? ` · ${nLin} na linha` : ''}${S.cat ? '' : ' · lista do OneDrive não carregada'}</div>`;
     if (!lista.length) return h + '<div class="bloco"><div class="vazio">Nenhum módulo com esses filtros.</div></div>';
     if (!f.raio && f.ordem === 'codigo') {
       const grupos = new Map();
@@ -558,6 +603,7 @@
     const irmaos = i.m ? [...i.m.irmaos].sort(ordemMod) : [];
     let h = cab(esc(cod), `${i.raio ? 'Raio ' + esc(i.raio) + (i.raioNome ? ' · ' + esc(i.raioNome) : '') + ' · ' : ''}${i.ultimas.length} pranchas · ${i.esq.length ? i.esq.length + ' esquadria' + (i.esq.length === 1 ? '' : 's') + ' · ' : ''}${i.nPecas ? i.nPecas + ' peças' : 'sem peças cadastradas'}`, {
       voltar: true,
+      l2: i.amb.length ? esc(VP_AMB.completo(i.amb)) : '',
       selo: hj ? `<span class="selo-hoje${hj.entraHoje ? ' entra' : ' sai'}">${hj.entraHoje ? 'Entra na linha hoje' : 'Sai da linha hoje'}${hj.entraHoje && !hj.saiHoje ? ' · até ' + esc(hj.ateTxt) : ''}</span>`
         : ln ? `<span class="selo-linha">Na linha de produção · até ${esc(ln.ateTxt)}</span>` : '',
       acoes: `<button class="btn sec bfav${fav ? ' on' : ''}" data-fav="${esc(cod)}" aria-pressed="${fav}">★<span class="sem-cel"> Favorito</span></button>
@@ -638,12 +684,20 @@
   function telaBusca(q) {
     const k = chaveBusca(q);
     if (!k) return telaInicio();
-    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, peças, OP, esquadrias e pranchas', { voltar: true }) + avisos();
+    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, ambientes, peças, OP, esquadrias e pranchas', { voltar: true }) + avisos();
     const antes = h;
     const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
     if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k));
     if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mc">${mods.slice(0, 60).map(c => cartaoMod(infoModulo(c))).join('')}</div></div>`;
+    if (S.amb) {
+      const r = VP_AMB.buscar(S.amb, q);
+      if (r.mods.length) {
+        const lim = S.mais.buscaAmb ? r.mods.length : 60;
+        h += `<div class="bloco"><h2>Ambientes <span class="n">${r.mods.length} módulo(s)</span></h2><div class="sub" style="margin:-4px 0 10px">${r.nomes.map(n => esc(VP_AMB.bonito(n))).join(' · ')} · nome escrito na planta de acabamentos</div>
+          <div class="grade-mc">${r.mods.slice(0, lim).map(c => cartaoMod(infoModulo(c))).join('')}</div>${r.mods.length > lim ? `<button class="mostrar" data-mais="buscaAmb">Mostrar mais ${r.mods.length - lim}</button>` : ''}</div>`;
+      }
+    }
     if (S.prod) {
       const pecas = [...S.prod.porId.values()].filter(p => [p.id_peca, p.nome_peca, p.serial].some(v => chaveBusca(v).includes(k)));
       if (pecas.length) {
@@ -668,7 +722,7 @@
         (chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)) || d.modulos.some(x => chaveBusca(x).includes(k))));
       if (docs.length) h += `<div class="bloco"><h2>Pranchas <span class="n">${docs.length}</span></h2>${porTipo(docs, 'busca:' + k, { limite: 20 })}</div>`;
     }
-    if (h === antes) h += `<div class="bloco"><div class="vazio">Nada encontrado para “${esc(q)}”. Tente o código do módulo (MI-1-05), da peça ou a OP.</div></div>`;
+    if (h === antes) h += `<div class="bloco"><div class="vazio">Nada encontrado para “${esc(q)}”. Tente o código do módulo (MI-1-05), o ambiente (parlatório, copa), a peça ou a OP.</div></div>`;
     return h;
   }
 
@@ -737,6 +791,7 @@
         <div class="btns" style="margin-top:8px">${VP_AUTH.temSessao() ? '<button class="btn sec" data-acao="sair">Sair</button>' : `<button class="btn" data-acao="entrar" ${cid ? '' : 'disabled'}>Entrar</button>`}
           <button class="btn sec" data-acao="atualizar">${ic('atualizar', 18)} Atualizar agora</button></div>
         <div class="sub" style="margin-top:8px">Pasta lida: <code>${esc(C.PASTA)}</code></div>
+        ${C.INDICE_AMBIENTES ? `<div class="sub" style="margin-top:4px">Nomes dos ambientes: <code>${esc(C.INDICE_AMBIENTES)}</code> · ${S.amb ? `${S.amb.size} módulo(s) com nome${S.ambEm ? ' · índice de ' + esc(quando(S.ambEm)) : ''}` : S.cat && !S.ambArq ? '<span class="tag falta">índice não encontrado na pasta</span>' : 'ainda não lido'}${S.ambErro ? ` <span class="tag falta">${esc(S.ambErro)}</span>` : ''}</div>` : ''}
         ${(C.PASTAS_EXTRA || []).map(x => { const st = S.extras.find(e => e.prefixo === x.prefixo); return `<div class="sub" style="margin-top:4px">Também: <code>${esc(x.caminho)}</code>${st ? (st.erro ? ` <span class="tag falta">${esc(st.erro)}</span>` : ` · ${st.n} arquivo(s)`) : ''}</div>`; }).join('')}</div>
       <div class="bloco"><h2>Sincronização</h2><div class="status-bloco" id="status-ini">${statusHtml()}</div></div>
       <div class="bloco"><h2>Login Microsoft (uma vez)</h2>
@@ -749,7 +804,7 @@
         </ol></div>
       <div class="bloco"><h2>Dados neste aparelho</h2><div class="sub">A lista de arquivos, o cadastro, os favoritos e os PDFs já abertos ficam guardados aqui para abrir rápido e sem internet. Nada vai para o GitHub.</div>
         <div class="sub" id="cache-pdf" style="margin-top:6px">PDFs guardados: calculando…</div>
-        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button>${cadernosAtuais().length ? '<button class="btn sec" data-acao="reler-esq">Ler os cadernos de esquadrias de novo</button>' : ''}<button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
+        <div class="btns" style="margin-top:8px"><button class="btn sec" data-acao="limpar-pdf">Apagar PDFs guardados</button>${cadernosAtuais().length ? '<button class="btn sec" data-acao="reler-esq">Ler os cadernos de esquadrias de novo</button>' : ''}${S.ambArq ? '<button class="btn sec" data-acao="reler-amb">Ler o índice de ambientes de novo</button>' : ''}<button class="btn sec" data-acao="limpar">Apagar tudo deste aparelho</button></div></div>`;
   }
 
   /* ───────── navegação (lateral e barra de baixo) ───────── */
@@ -791,7 +846,18 @@
       return g;
     }
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k)).slice(0, 5);
-    if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? (S._hoje.get(c).entraHoje ? ' · ENTRA HOJE' : ' · SAI HOJE') : S._linha.has(c) ? ' · na linha' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.amb.length ? VP_AMB.curto(i.amb) + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? (S._hoje.get(c).entraHoje ? ' · ENTRA HOJE' : ' · SAI HOJE') : S._linha.has(c) ? ' · na linha' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    if (S.amb) {
+      // ambiente: nome escrito na planta (parlatório, controle, copa...) → módulos que têm
+      const r = VP_AMB.buscar(S.amb, q);
+      if (r.mods.length) {
+        const itens = [], alvo = r.nomes.length === 1 ? r.nomes[0] : '~' + String(q).trim();
+        if (r.mods.length > 1) itens.push(lin('AMB', `${r.nomes.length === 1 ? VP_AMB.bonito(r.nomes[0]) : '“' + String(q).trim() + '”'} · ${r.mods.length} módulos`,
+          'Ver todos na lista de módulos' + (r.nomes.length > 1 ? ' · ' + r.nomes.map(VP_AMB.bonito).join(', ') : ''), `href="#/modulos?raio=&doc=&sit=&amb=${encodeURIComponent(alvo)}"`));
+        r.mods.slice(0, 6).forEach(c => { const i = infoModulo(c); itens.push(lin('MÓD', `${c} · ${VP_AMB.curto(i.amb)}`, i.raio ? 'Raio ' + i.raio : '', `href="#/m/${encodeURIComponent(c)}"`)); });
+        g.push(['AMBIENTES', itens]);
+      }
+    }
     if (S.esq) {
       const cods = [...S.esq.codigos.values()].filter(c => chaveBusca(c.cod).includes(k)).sort((a, b) => a.cod.localeCompare(b.cod, 'pt-BR', { numeric: true })).slice(0, 5);
       if (cods.length) {
@@ -827,7 +893,7 @@
     const k = chaveBusca(q.value);
     if (!g.length && !k) { fecharSugest(); return; }
     s.innerHTML = g.map(([nome, itens]) => `<div class="sg-g">${nome}</div>${itens.join('')}`).join('') +
-      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), da peça, a OP ou o código da esquadria.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
+      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), o ambiente (parlatório), a OP ou o código da esquadria.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
     s.hidden = false; q.setAttribute('aria-expanded', 'true');
   }
   function montarBusca() {
@@ -891,7 +957,7 @@
       else if (tela === 'p') h = telaPeca(partes.slice(1).join('/'));
       else if (tela === 'busca') h = telaBusca(params.get('q') || '');
       else if (tela === 'projetos') h = telaProjetos();
-      else if (tela === 'modulos') { filtrosDaUrl('fm', params, ['raio', 'doc', 'sit', 'ordem']); h = telaModulos(); }
+      else if (tela === 'modulos') { filtrosDaUrl('fm', params, ['raio', 'doc', 'sit', 'ordem', 'amb']); h = telaModulos(); }
       else if (tela === 'docs') { filtrosDaUrl('fd', params, ['raio', 'escopo', 'cat', 'rev', 'ordem', 'q']); h = telaDocs(); }
       else if (tela === 'revisoes') h = telaRevisoes();
       else if (tela === 'favoritos') h = telaFavoritos();
@@ -1099,10 +1165,11 @@
     else if (a === 'sair') { VP_AUTH.sair(); toast('Saiu da conta neste aparelho.'); render(); }
     else if (a === 'atualizar') { atualizarProducao(); atualizarOneDrive(true); }
     else if (a === 'salvar-cid') { const v = ($('#cid') || {}).value || ''; if (!/^[0-9a-f-]{36}$/i.test(v.trim())) { toast('O ID tem o formato 00000000-0000-0000-0000-000000000000.'); return; } VP_AUTH.definirClientId(v); toast('Salvo. Agora toque em Entrar.'); render(); }
-    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os favoritos, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token', 'vp_favs', 'vp_recentes', 'vp_buscas', K_ESQ].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
+    else if (a === 'limpar') { if (confirm('Apagar a lista de arquivos, o cadastro, os favoritos, os PDFs guardados e o login deste aparelho?')) { ['vp_onedrive', 'vp_producao', 'vp_token', 'vp_favs', 'vp_recentes', 'vp_buscas', K_ESQ, K_AMB].forEach(LS.apagar); await VP_VISOR.limparCache(); location.reload(); } }
     else if (a === 'limpar-pdf') { await VP_VISOR.limparCache(); toast('PDFs guardados apagados.'); render(); }
     else if (a === 'ler-esq') { atualizarEsquadrias(); render(); }
     else if (a === 'reler-esq') { toast('Lendo os cadernos de esquadrias de novo…'); atualizarEsquadrias(true); }
+    else if (a === 'reler-amb') { toast('Lendo o índice de ambientes de novo…'); atualizarAmbientes(true); }
     else if (a === 'etq-todos') { (SEL._visiveis || []).forEach(x => { if (SEL.aba === 'mod') SEL.mods.add(x); else if (x.serial) SEL.pecas.add(x.id_peca); }); render(); }
     else if (a === 'etq-nenhum') { SEL.aba === 'mod' ? SEL.mods.clear() : SEL.pecas.clear(); render(); }
     else if (a === 'etq-imprimir') {

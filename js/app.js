@@ -17,6 +17,7 @@
     menuCurto: !!LS.ler('vp_menu_curto', false),
     esq: null, esqLendo: null, esqErro: null, esqFaltam: 0, esqRaioAberto: new Set(), extras: [],   // esquadrias (cadernos)
     amb: null, ambArq: null, ambEm: null, ambErro: null,                                            // nomes dos ambientes (índice)
+    pastasRaio: [],                                                                                 // pastas "RAIO nn - NOME" (mesmo vazias)
     _im: new Map(), _hoje: new Map(), _linha: new Map()
   };
   const K_ESQ = 'vp_esq', K_AMB = 'vp_amb';
@@ -32,7 +33,7 @@
     cat.docs.forEach(x => { if (!porCodigo.has(x.codigo)) porCodigo.set(x.codigo, []); porCodigo.get(x.codigo).push(x); });
     porCodigo.forEach(l => l.sort((a, b) => (b.ultima - a.ultima) || (b.rev - a.rev) || String(b.data).localeCompare(String(a.data))));
     cat.porCodigo = porCodigo;
-    S.cat = cat; S.odEm = d.em; S.raiz = d.raiz; S.extras = d.extras || [];
+    S.cat = cat; S.odEm = d.em; S.raiz = d.raiz; S.extras = d.extras || []; S.pastasRaio = d.pastasRaio || [];
     const alvo = String(C.INDICE_AMBIENTES || '').toLowerCase();
     S.ambArq = alvo ? d.arquivos.find(a => ((a.path ? a.path + '/' : '') + a.name).toLowerCase() === alvo) || null : null;
     aplicarEsquadrias(); aplicarAmbientes();
@@ -193,6 +194,25 @@
   const seloHoje = x => x.entraHoje ? '<span class="selo entra">ENTRA HOJE</span>' : x.saiHoje ? '<span class="selo sai">SAI HOJE</span>' : '';
   const seloLinha = x => `<span class="selo linha">na linha até ${esc(x.ateTxt)}</span>`;
   const raiosOrdenados = () => S.cat ? [...S.cat.raios.values()].sort((a, b) => a.raio.localeCompare(b.raio)) : [];
+  // busca pelo nome da pasta do raio ("cozinha", "guarita") ou "raio 11"; inclui raio com pasta vazia
+  function raiosDaBusca(q) {
+    if (!S.cat || typeof VP_AMB === 'undefined') return [];
+    const todos = new Map();
+    raiosOrdenados().forEach(r => todos.set(r.raio, { raio: r.raio, nome: r.nome }));
+    (S.pastasRaio || []).forEach(n => {
+      const m = String(n).match(/^RAIO\s*(\d{1,2})\s*-\s*(.+)$/i);
+      if (m && !todos.has(m[1].padStart(2, '0'))) todos.set(m[1].padStart(2, '0'), { raio: m[1].padStart(2, '0'), nome: m[2].trim() });
+    });
+    const t = String(q || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const nr = (t.match(/\braio\s*0*(\d{1,2})\b/) || [])[1];
+    const tudo = /^raios?$/.test(t);
+    const mods = modulosConhecidos();
+    return [...todos.values()].filter(r => tudo || (nr ? parseInt(r.raio, 10) === parseInt(nr, 10) : VP_AMB.casa(q, r.nome) > 0))
+      .sort((a, b) => a.raio.localeCompare(b.raio))
+      .map(r => Object.assign(r, { nMods: mods.filter(c => infoModulo(c).raio === r.raio).length, nDocs: S.cat.docs.filter(d => d.ultima && d.raio === r.raio).length }));
+  }
+  const linkRaio = r => r.nMods ? `#/modulos?raio=${encodeURIComponent(r.raio)}&doc=&sit=&amb=` : `#/docs?raio=${encodeURIComponent(r.raio)}`;
+  const PASTA_VAZIA = 'Pasta vazia: nenhum projeto deste raio foi baixado do Autodoc';
   const ondeDoc = d => d.tipo === 'ESQ' ? ondeCaderno(d) : d.modulos.length ? d.modulos.slice(0, 3).join(', ') + (d.modulos.length > 3 ? ` +${d.modulos.length - 3}` : '') : (d.raio ? 'Raio ' + d.raio : 'Geral');
   function ondeCaderno(d) {
     const r = S.esq && S.esq.raiosDoCad.get(d.id);
@@ -684,12 +704,16 @@
   function telaBusca(q) {
     const k = chaveBusca(q);
     if (!k) return telaInicio();
-    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, ambientes, peças, OP, esquadrias e pranchas', { voltar: true }) + avisos();
+    let h = cab(`Busca: “${esc(q)}”`, 'Módulos, raios, ambientes, peças, OP, esquadrias e pranchas', { voltar: true }) + avisos();
     const antes = h;
     const pOP = S.prod && S.prod.porSerial.get(String(q).trim().toUpperCase());
     if (pOP) h += `<div class="bloco"><h2>OP ${esc(q)}</h2><div class="lista">${itemPeca(pOP)}</div></div>`;
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k));
     if (mods.length) h += `<div class="bloco"><h2>Módulos <span class="n">${mods.length}</span></h2><div class="grade-mc">${mods.slice(0, 60).map(c => cartaoMod(infoModulo(c))).join('')}</div></div>`;
+    const rs = raiosDaBusca(q);
+    if (rs.length) h += `<div class="bloco"><h2>Raios <span class="n">${rs.length}</span></h2>${rs.map(r => `<div class="raio-l">
+        <div class="raio-tx"><b>Raio ${esc(r.raio)} · ${esc(r.nome)}</b><span class="sub">${r.nMods || r.nDocs ? `${r.nMods} módulo(s) · ${r.nDocs} prancha(s)` : PASTA_VAZIA}</span></div>
+        ${r.nMods ? `<a class="btn mini" href="${linkRaio(r)}">Ver módulos</a>` : ''}${r.nDocs ? `<a class="btn mini sec" href="#/docs?raio=${encodeURIComponent(r.raio)}">Pranchas</a>` : ''}</div>`).join('')}</div>`;
     if (S.amb) {
       const r = VP_AMB.buscar(S.amb, q);
       if (r.mods.length) {
@@ -722,7 +746,7 @@
         (chaveBusca(d.nome).includes(k) || d.paineis.some(x => chaveBusca(x).includes(k)) || d.modulos.some(x => chaveBusca(x).includes(k))));
       if (docs.length) h += `<div class="bloco"><h2>Pranchas <span class="n">${docs.length}</span></h2>${porTipo(docs, 'busca:' + k, { limite: 20 })}</div>`;
     }
-    if (h === antes) h += `<div class="bloco"><div class="vazio">Nada encontrado para “${esc(q)}”. Tente o código do módulo (MI-1-05), o ambiente (parlatório, copa), a peça ou a OP.</div></div>`;
+    if (h === antes) h += `<div class="bloco"><div class="vazio">Nada encontrado para “${esc(q)}”. Tente o código do módulo (MI-1-05), o raio (cozinha, guarita), o ambiente (parlatório, copa), a peça ou a OP.</div></div>`;
     return h;
   }
 
@@ -847,6 +871,10 @@
     }
     const mods = modulosConhecidos().filter(c => chaveBusca(c).includes(k)).slice(0, 5);
     if (mods.length) g.push(['MÓDULOS', mods.map(c => { const i = infoModulo(c); return lin(c.slice(0, 2), c, `${i.raio ? 'Raio ' + i.raio + ' · ' : ''}${i.amb.length ? VP_AMB.curto(i.amb) + ' · ' : ''}${i.ultimas.length} pranchas${S._hoje.has(c) ? (S._hoje.get(c).entraHoje ? ' · ENTRA HOJE' : ' · SAI HOJE') : S._linha.has(c) ? ' · na linha' : ''}`, `href="#/m/${encodeURIComponent(c)}"`); })]);
+    const rs = raiosDaBusca(q);
+    if (rs.length) g.push(['RAIOS', rs.slice(0, 6).map(r => lin('RAIO', `Raio ${r.raio} · ${r.nome}`,
+      r.nMods ? `${r.nMods} módulos · ${r.nDocs} pranchas · ver os módulos` : r.nDocs ? `${r.nDocs} pranchas · sem módulo` : PASTA_VAZIA,
+      r.nMods || r.nDocs ? `href="${linkRaio(r)}"` : 'disabled aria-disabled="true"'))]);
     if (S.amb) {
       // ambiente: nome escrito na planta (parlatório, controle, copa...) → módulos que têm
       const r = VP_AMB.buscar(S.amb, q);
@@ -893,7 +921,7 @@
     const k = chaveBusca(q.value);
     if (!g.length && !k) { fecharSugest(); return; }
     s.innerHTML = g.map(([nome, itens]) => `<div class="sg-g">${nome}</div>${itens.join('')}`).join('') +
-      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), o ambiente (parlatório), a OP ou o código da esquadria.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
+      (k ? (g.length ? '' : `<div class="sg-vazio">Nada encontrado. Tente o código do módulo (MI-1-05), o raio (cozinha), o ambiente (parlatório), a OP ou a esquadria.</div>`) + `<a class="sg sg-todos" href="#/busca?q=${encodeURIComponent(q.value.trim())}">Ver todos os resultados para “${esc(q.value.trim())}”</a>` : '');
     s.hidden = false; q.setAttribute('aria-expanded', 'true');
   }
   function montarBusca() {

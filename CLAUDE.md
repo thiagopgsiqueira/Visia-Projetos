@@ -71,6 +71,12 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
     quantidade, "Circulação" no fim. Módulos: filtro Ambiente (nome exato, `~termo` vindo da busca, "Sem nome").
     Busca: grupo AMBIENTES (resumo "Ver todos na lista de módulos" + até 6 módulos) e bloco Ambientes na tela de busca.
   - Módulo sem arquitetônico na pasta fica sem nome; não inventar nome.
+- Busca pelo raio (decisão de 16/12/2026): o nome da pasta do raio ("RAIO 11 - COZINHA, PANIFICAÇÃO E LAVANDERIA")
+  é pesquisável do mesmo jeito que o ambiente (por palavra, sem acento, 1 letra errada) e também "raio 11"; "raios" lista
+  todos. Grupo RAIOS nas sugestões e bloco Raios na tela de busca: raio com módulos → Módulos filtrado no raio
+  (`#/modulos?raio=NN&doc=&sit=&amb=`); só com pranchas → `#/docs?raio=NN`; pasta de raio vazia aparece com
+  "Pasta vazia: nenhum projeto deste raio foi baixado do Autodoc" (não clicável), nunca "Nada encontrado".
+  As pastas vazias vêm de `pastasRaio` da lista do Graph (nomes de pasta que começam com "RAIO"), guardado em `vp_onedrive`.
 - Cronograma (`abastecimento`): "na linha" = `data_entrada ≤ hoje ≤ data_saida` (sem saída: só no dia da
   entrada), hoje no fuso do aparelho. DESTAQUE só para quem ENTRA hoje (selo verde) ou SAI hoje (selo laranja):
   primeiro nos cartões e no bloco "Hoje na produção" da Visão geral. Os outros da linha levam só o selo discreto
@@ -142,6 +148,7 @@ cronograma de cada módulo vêm do app de produção Visia (Apps Script), só le
   `GET …/thumbnails` padrão. URL temporária, não é guardada.
 - `GET /me/drive/items/{id}` → `@microsoft.graph.downloadUrl` para o visualizador (reserva: `…/content`).
 - Pastas extras: mesmo `root:/{caminho}` + `delta` (reserva `children`); falha numa extra não derruba a lista.
+- `listarTudo` devolve também `pastasRaio`: nomes das pastas "RAIO nn - NOME" da pasta-base, inclusive vazias.
 - Índice de ambientes: item da lista (`delta`) com caminho `_SINCRONIZACAO/ambientes.json`; se não vier na lista,
   `GET /me/drive/root:/{PASTA}/_SINCRONIZACAO/ambientes.json` (404 = sem índice). Conteúdo pelo mesmo download do visor.
 

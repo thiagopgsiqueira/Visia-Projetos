@@ -51,6 +51,8 @@ const VP_GRAPH = (() => {
       cache.set(id, c); return c;
     }
     const saida = [];
+    // nomes das pastas de raio ("RAIO 15 - GUARITA"), mesmo vazias: a busca por raio avisa quando a pasta está vazia
+    saida.pastasRaio = [...new Set([...pastas.entries()].filter(([id, p]) => id !== raiz.id && /^RAIO\s*\d/i.test(p.nome || '') && caminho(id) !== null).map(([, p]) => p.nome))];
     itens.forEach(i => {
       if (!i.file || i.deleted) return;
       const pai = i.parentReference && i.parentReference.id;
@@ -110,6 +112,7 @@ const VP_GRAPH = (() => {
   async function listarTudo(progresso) {
     const raiz = await pastaRaiz();
     const arquivos = await arquivosDe(raiz, progresso);
+    const pastasRaio = arquivos.pastasRaio || [];
     // pastas extras (ex.: book de esquadrias): o caminho dentro do app começa pelo prefixo; falha numa delas não derruba a lista
     const extras = [];
     for (const x of (C.PASTAS_EXTRA || [])) {
@@ -123,7 +126,7 @@ const VP_GRAPH = (() => {
         extras.push({ prefixo: x.prefixo, erro: e.status === 404 ? 'pasta não encontrada' : (e.message || 'falha na leitura') });
       }
     }
-    return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos, extras, em: new Date().toISOString() };
+    return { raiz: { id: raiz.id, webUrl: raiz.webUrl, nome: raiz.name }, arquivos: [...arquivos], extras, pastasRaio, em: new Date().toISOString() };
   }
 
   // um arquivo pelo caminho a partir da pasta-base (ex.: índice de ambientes em _SINCRONIZACAO, que a lista por
